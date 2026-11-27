@@ -1,20 +1,98 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:http/http.dart' as http;
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(const SchoolAttendanceApp());
 }
 
+class SupabaseConfig {
+  static const String restBaseUrl =
+      'https://eqvgjdgbnlufcvknhjjb.supabase.co/rest/v1';
+  static const String publishableKey =
+      'sb_publishable_2KU4xr4wKkXTUjMCT07YpA_b6-RIsSF';
+
+  static Map<String, String> get headers => {
+        'apikey': publishableKey,
+        'Authorization': 'Bearer $publishableKey',
+        'Content-Type': 'application/json',
+        'Prefer': 'resolution=merge-duplicates,return=representation',
+      };
+}
+
+class SupabaseCloudService {
+  static Future<List>> fetchRows(
+    String table, {
+    String? querySuffix,
+  }) async {
+    final suffix = querySuffix == null ? '' : '?$querySuffix';
+    final uri = Uri.parse('${SupabaseConfig.restBaseUrl}/$table$suffix');
+    final res = await http.get(uri, headers: SupabaseConfig.headers);
+    if (res.statusCode >= 200 && res.statusCode < 300) {
+      final decoded = jsonDecode(res.body);
+      if (decoded is List) {
+        return decoded
+            .map((e) => Map<String, dynamic>.from(e as Map))
+            .toList();
+      }
+      return [];
+    }
+    throw Exception('Supabase GET ($table) failed [${res.statusCode}]:${res.body}');
+  }
+
+  static Future<void> upsertRow(
+    String table,
+    Map<String, dynamic> data,
+  ) async {
+    final uri = Uri.parse('${SupabaseConfig.restBaseUrl}/$table');
+    final res = await http.post(
+      uri,
+      headers: SupabaseConfig.headers,
+      body: jsonEncode(data),
+    );
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw Exception(
+        'Supabase UPSERT ($table) failed [${res.statusCode}]:${res.body}',
+      );
+    }
+  }
+
+  static Future<void> deleteByEq(
+    String table,
+    String column,
+    String value,
+  ) async {
+    final encodedVal = Uri.encodeComponent(value);
+    final uri = Uri.parse(
+      '${SupabaseConfig.restBaseUrl}/$table?$column=eq.$encodedVal',
+    );
+    final res = await http.delete(uri, headers: SupabaseConfig.headers);
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw Exception(
+        'Supabase DELETE ($table) failed [${res.statusCode}]:${res.body}',
+      );
+    }
+  }
+
+  static Future<void> deleteAllRows(String table) async {
+    final uri = Uri.parse('${SupabaseConfig.restBaseUrl}/$table?id=not.is.null');
+    final res = await http.delete(uri, headers: SupabaseConfig.headers);
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw Exception(
+        'Supabase CLEAR ($table) failed [${res.statusCode}]:${res.body}',
+      );
+    }
+  }
+}
 class SchoolAttendanceApp extends StatelessWidget {
   const SchoolAttendanceApp({super.key});
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'GBHSS Ahmed Khan Baloch - Attendance',
+      title: 'GBHSS Ahmed Khan Baloch - Live Attendance',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF0B532C)),
@@ -40,7 +118,7 @@ String _formatDateTime(DateTime dt) {
   final h = h12.toString().padLeft(2, '0');
   final min = dt.minute.toString().padLeft(2, '0');
   final period = dt.hour >= 12 ? 'PM' : 'AM';
-  return '$d/$m/$y • $h:$min $period';
+  return '$d/$m/$y • $h:$min$period';
 }
 
 String _monthName(int month) {
@@ -94,17 +172,17 @@ class SchoolClassInfo {
     required this.teacherName,
   });
 
-  Map<String, dynamic> toJson() => {
+  Map<String, dynamic> toDbJson() => {
         'id': id,
-        'className': className,
-        'teacherName': teacherName,
+        'class_name': className,
+        'teacher_name': teacherName,
       };
 
-  factory SchoolClassInfo.fromJson(Map<String, dynamic> json) =>
+  factory SchoolClassInfo.fromDbJson(Map<String, dynamic> json) =>
       SchoolClassInfo(
         id: json['id']?.toString() ?? '',
-        className: json['className']?.toString() ?? '',
-        teacherName: json['teacherName']?.toString() ?? '',
+        className: json['class_name']?.toString() ?? '',
+        teacherName: json['teacher_name']?.toString() ?? '',
       );
 }
 
@@ -125,22 +203,22 @@ class StudentRecord {
     required this.parentContact,
   });
 
-  Map<String, dynamic> toJson() => {
+  Map<String, dynamic> toDbJson() => {
         'id': id,
         'name': name,
-        'fatherName': fatherName,
-        'rollNo': rollNo,
-        'className': className,
-        'parentContact': parentContact,
+        'father_name': fatherName,
+        'roll_no': rollNo,
+        'class_name': className,
+        'parent_contact': parentContact,
       };
 
-  factory StudentRecord.fromJson(Map<String, dynamic> json) => StudentRecord(
+  factory StudentRecord.fromDbJson(Map<String, dynamic> json) => StudentRecord(
         id: json['id']?.toString() ?? '',
         name: json['name']?.toString() ?? '',
-        fatherName: json['fatherName']?.toString() ?? '',
-        rollNo: json['rollNo']?.toString() ?? '',
-        className: json['className']?.toString() ?? '',
-        parentContact: json['parentContact']?.toString() ?? '',
+        fatherName: json['father_name']?.toString() ?? '',
+        rollNo: json['roll_no']?.toString() ?? '',
+        className: json['class_name']?.toString() ?? '',
+        parentContact: json['parent_contact']?.toString() ?? '',
       );
 }
 
@@ -152,7 +230,7 @@ class AttendanceLogEntry {
   final String rollNo;
   final String className;
   final AttendanceStatus status;
-  final String dateKey; // yyyy-MM-dd
+  final String dateKey;
   final DateTime recordedAt;
 
   AttendanceLogEntry({
@@ -167,19 +245,19 @@ class AttendanceLogEntry {
     required this.recordedAt,
   });
 
-  Map<String, dynamic> toJson() => {
+  Map<String, dynamic> toDbJson() => {
         'id': id,
-        'studentId': studentId,
-        'studentName': studentName,
-        'fatherName': fatherName,
-        'rollNo': rollNo,
-        'className': className,
+        'student_id': studentId,
+        'student_name': studentName,
+        'father_name': fatherName,
+        'roll_no': rollNo,
+        'class_name': className,
         'status': status.name,
-        'dateKey': dateKey,
-        'recordedAt': recordedAt.toIso8601String(),
+        'date_key': dateKey,
+        'recorded_at': recordedAt.toIso8601String(),
       };
 
-  factory AttendanceLogEntry.fromJson(Map<String, dynamic> json) {
+  factory AttendanceLogEntry.fromDbJson(Map<String, dynamic> json) {
     final statusStr = json['status']?.toString() ?? 'present';
     final parsedStatus = switch (statusStr) {
       'absent' => AttendanceStatus.absent,
@@ -188,23 +266,19 @@ class AttendanceLogEntry {
     };
     return AttendanceLogEntry(
       id: json['id']?.toString() ?? '',
-      studentId: json['studentId']?.toString() ?? '',
-      studentName: json['studentName']?.toString() ?? '',
-      fatherName: json['fatherName']?.toString() ?? '',
-      rollNo: json['rollNo']?.toString() ?? '',
-      className: json['className']?.toString() ?? '',
+      studentId: json['student_id']?.toString() ?? '',
+      studentName: json['student_name']?.toString() ?? '',
+      fatherName: json['father_name']?.toString() ?? '',
+      rollNo: json['roll_no']?.toString() ?? '',
+      className: json['class_name']?.toString() ?? '',
       status: parsedStatus,
-      dateKey: json['dateKey']?.toString() ?? '',
+      dateKey: json['date_key']?.toString() ?? '',
       recordedAt:
-          DateTime.tryParse(json['recordedAt']?.toString() ?? '') ??
+          DateTime.tryParse(json['recorded_at']?.toString() ?? '') ??
               DateTime.now(),
     );
   }
 }
-
-// ============================================================================
-// PRINCIPAL-ONLY AUTHENTICATION GATE
-// ============================================================================
 class PrincipalAuthGate extends StatefulWidget {
   const PrincipalAuthGate({super.key});
 
@@ -213,11 +287,10 @@ class PrincipalAuthGate extends StatefulWidget {
 }
 
 class _PrincipalAuthGateState extends State<PrincipalAuthGate> {
-  static const String _principalNameKey = 'gbhss_principal_name';
-  static const String _principalUserKey = 'gbhss_principal_username';
-  static const String _principalPassKey = 'gbhss_principal_password';
+  static const String _principalRowId = 'main_principal';
 
   bool _isLoading = true;
+  bool _isSubmitting = false;
   bool _isUnlocked = false;
   bool _obscurePassword = true;
 
@@ -234,7 +307,7 @@ class _PrincipalAuthGateState extends State<PrincipalAuthGate> {
   @override
   void initState() {
     super.initState();
-    _loadPrincipalCredentials();
+    _loadPrincipalFromCloud();
   }
 
   @override
@@ -246,15 +319,42 @@ class _PrincipalAuthGateState extends State<PrincipalAuthGate> {
     super.dispose();
   }
 
-  Future<void> _loadPrincipalCredentials() async {
-    final prefs = await SharedPreferences.getInstance();
-    if (!mounted) return;
+  Future<void> _loadPrincipalFromCloud() async {
     setState(() {
-      _savedPrincipalName = prefs.getString(_principalNameKey);
-      _savedUsername = prefs.getString(_principalUserKey);
-      _savedPassword = prefs.getString(_principalPassKey);
-      _isLoading = false;
+      _isLoading = true;
+      _errorMessage = null;
     });
+
+    try {
+      final rows = await SupabaseCloudService.fetchRows(
+        'principal_config',
+        querySuffix: 'id=eq.$_principalRowId',
+      );
+      if (!mounted) return;
+      if (rows.isNotEmpty) {
+        final row = rows.first;
+        setState(() {
+          _savedPrincipalName = row['principal_name']?.toString();
+          _savedUsername = row['username']?.toString();
+          _savedPassword = row['password']?.toString();
+          _isLoading = false;
+        });
+      } else {
+        setState(() {
+          _savedPrincipalName = null;
+          _savedUsername = null;
+          _savedPassword = null;
+          _isLoading = false;
+        });
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _errorMessage =
+            'Cloud connection error. Check internet & Supabase tables: $e';
+        _isLoading = false;
+      });
+    }
   }
 
   bool get _hasConfiguredPrincipal =>
@@ -274,7 +374,9 @@ class _PrincipalAuthGateState extends State<PrincipalAuthGate> {
       return;
     }
     if (pass.length < 4) {
-      setState(() => _errorMessage = 'Password/PIN must be at least 4 characters.');
+      setState(
+        () => _errorMessage = 'Password/PIN must be at least 4 characters.',
+      );
       return;
     }
     if (pass != confirm) {
@@ -282,18 +384,34 @@ class _PrincipalAuthGateState extends State<PrincipalAuthGate> {
       return;
     }
 
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_principalNameKey, pName);
-    await prefs.setString(_principalUserKey, user);
-    await prefs.setString(_principalPassKey, pass);
-
     setState(() {
-      _savedPrincipalName = pName;
-      _savedUsername = user;
-      _savedPassword = pass;
+      _isSubmitting = true;
       _errorMessage = null;
-      _isUnlocked = true;
     });
+
+    try {
+      await SupabaseCloudService.upsertRow('principal_config', {
+        'id': _principalRowId,
+        'principal_name': pName,
+        'username': user,
+        'password': pass,
+      });
+
+      if (!mounted) return;
+      setState(() {
+        _savedPrincipalName = pName;
+        _savedUsername = user;
+        _savedPassword = pass;
+        _isSubmitting = false;
+        _isUnlocked = true;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _errorMessage = 'Failed to save Principal account on cloud: $e';
+        _isSubmitting = false;
+      });
+    }
   }
 
   void _verifyPrincipalLogin() {
@@ -332,6 +450,7 @@ class _PrincipalAuthGateState extends State<PrincipalAuthGate> {
 
     if (_isUnlocked) {
       return AttendanceHomeScreen(
+        principalId: _principalRowId,
         principalName: _savedPrincipalName ?? 'Principal',
         principalUsername: _savedUsername ?? '',
         onLockSession: _lockSession,
@@ -383,7 +502,7 @@ class _PrincipalAuthGateState extends State<PrincipalAuthGate> {
                       ),
                     ),
                     const Text(
-                      'District Thatta • Sindh',
+                      'District Thatta • Sindh (Live Cloud)',
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
@@ -404,14 +523,14 @@ class _PrincipalAuthGateState extends State<PrincipalAuthGate> {
                       child: Row(
                         children: [
                           const Icon(
-                            Icons.admin_panel_settings,
+                            Icons.cloud_done,
                             color: Color(0xFF0B532C),
                           ),
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
                               isSetupMode
-                                  ? 'Principal Initial Setup: Create Principal login credentials. Teachers cannot log in directly.'
+                                  ? 'Principal Initial Setup: Create Principal login credentials on Supabase. Teachers cannot log in directly.'
                                   : 'Principal Login Only: Only the Principal can log in to authorize teachers.',
                               style: const TextStyle(fontSize: 12),
                             ),
@@ -512,16 +631,35 @@ class _PrincipalAuthGateState extends State<PrincipalAuthGate> {
                         style: FilledButton.styleFrom(
                           backgroundColor: const Color(0xFF0B532C),
                         ),
-                        onPressed: isSetupMode
-                            ? _registerPrincipal
-                            : _verifyPrincipalLogin,
-                        icon: const Icon(Icons.login),
+                        onPressed: _isSubmitting
+                            ? null
+                            : (isSetupMode
+                                ? _registerPrincipal
+                                : _verifyPrincipalLogin),
+                        icon: _isSubmitting
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Icon(Icons.login),
                         label: Text(
-                          isSetupMode
-                              ? 'Save Principal Account & Unlock'
-                              : 'Principal Login & Unlock for Teachers',
+                          _isSubmitting
+                              ? 'Connecting to Cloud...'
+                              : (isSetupMode
+                                  ? 'Save Principal Account & Unlock'
+                                  : 'Principal Login & Unlock for Teachers'),
                         ),
                       ),
+                    ),
+                    const SizedBox(height: 8),
+                    TextButton.icon(
+                      onPressed: _loadPrincipalFromCloud,
+                      icon: const Icon(Icons.refresh, size: 18),
+                      label: const Text('Retry Cloud Connection'),
                     ),
                   ],
                 ),
@@ -533,11 +671,8 @@ class _PrincipalAuthGateState extends State<PrincipalAuthGate> {
     );
   }
 }
-
-// ============================================================================
-// MAIN ATTENDANCE & SCHOOL MANAGEMENT SCREEN
-// ============================================================================
 class AttendanceHomeScreen extends StatefulWidget {
+  final String principalId;
   final String principalName;
   final String principalUsername;
   final VoidCallback onLockSession;
@@ -546,6 +681,7 @@ class AttendanceHomeScreen extends StatefulWidget {
 
   const AttendanceHomeScreen({
     super.key,
+    required this.principalId,
     required this.principalName,
     required this.principalUsername,
     required this.onLockSession,
@@ -556,15 +692,10 @@ class AttendanceHomeScreen extends StatefulWidget {
   State<AttendanceHomeScreen> createState() => _AttendanceHomeScreenState();
 }
 
-class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
-    with WidgetsBindingObserver {
-  static const String _classesInfoKey = 'gbhss_classes_info_v2';
-  static const String _studentsKey = 'gbhss_students_v2';
-  static const String _recordsKey = 'gbhss_records_v2';
-
-  // 0: Daily Sheet, 1: Students (Class-wise), 2: Monthly Result, 3: Classes & Teachers, 4: Activity Log
+class _AttendanceHomeScreenState extends State<AttendanceHomeScreen> {
   int _selectedIndex = 0;
   bool _isLoading = true;
+  String? _syncError;
 
   final List<SchoolClassInfo> _classes = [];
   String? _selectedClass;
@@ -579,23 +710,7 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    _loadSavedData();
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    super.dispose();
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.inactive ||
-        state == AppLifecycleState.paused ||
-        state == AppLifecycleState.detached) {
-      _saveData();
-    }
+    _loadAllFromCloud();
   }
 
   String _toDateKey(DateTime dt) {
@@ -605,69 +720,65 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
     return '$y-$m-$d';
   }
 
-  Future<void> _loadSavedData() async {
-    final prefs = await SharedPreferences.getInstance();
-
-    final classesRaw = prefs.getString(_classesInfoKey);
-    if (classesRaw != null && classesRaw.isNotEmpty) {
-      final decoded = jsonDecode(classesRaw) as List<dynamic>;
-      _classes
-        ..clear()
-        ..addAll(
-          decoded.map(
-            (e) => SchoolClassInfo.fromJson(e as Map<String, dynamic>),
-          ),
-        );
-    }
-
-    final studentsRaw = prefs.getString(_studentsKey);
-    if (studentsRaw != null && studentsRaw.isNotEmpty) {
-      final decoded = jsonDecode(studentsRaw) as List<dynamic>;
-      _students
-        ..clear()
-        ..addAll(
-          decoded.map(
-            (e) => StudentRecord.fromJson(e as Map<String, dynamic>),
-          ),
-        );
-    }
-
-    final recordsRaw = prefs.getString(_recordsKey);
-    if (recordsRaw != null && recordsRaw.isNotEmpty) {
-      final decoded = jsonDecode(recordsRaw) as List<dynamic>;
-      _records
-        ..clear()
-        ..addAll(
-          decoded.map(
-            (e) => AttendanceLogEntry.fromJson(e as Map<String, dynamic>),
-          ),
-        );
-    }
-
+  void _showErrorSnack(Object error) {
     if (!mounted) return;
-    setState(() {
-      final names = _classes.map((c) => c.className).toList();
-      if (names.isNotEmpty && !names.contains(_selectedClass)) {
-        _selectedClass = names.first;
-      }
-      _isLoading = false;
-    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: Colors.red.shade700,
+        content: Text('Cloud Sync Error: $error'),
+      ),
+    );
   }
 
-  Future<void> _saveData() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(
-      _classesInfoKey,
-      jsonEncode(_classes.map((c) => c.toJson()).toList()),
-    );
-    await prefs.setString(
-      _studentsKey,
-      jsonEncode(_students.map((s) => s.toJson()).toList()),
-    );
-    await prefs.setString(
-      _recordsKey,
-      jsonEncode(_records.map((r) => r.toJson()).toList()),
-    );
+  Future<void> _loadAllFromCloud() async {
+    setState(() {
+      _isLoading = true;
+      _syncError = null;
+    });
+
+    try {
+      final classRows = await SupabaseCloudService.fetchRows(
+        'school_classes',
+        querySuffix: 'order=class_name.asc',
+      );
+      final studentRows = await SupabaseCloudService.fetchRows(
+        'students',
+        querySuffix: 'order=name.asc',
+      );
+      final recordRows = await SupabaseCloudService.fetchRows(
+        'attendance_records',
+        querySuffix: 'order=recorded_at.desc',
+      );
+
+      if (!mounted) return;
+      setState(() {
+        _classes
+          ..clear()
+          ..addAll(classRows.map(SchoolClassInfo.fromDbJson));
+
+        _students
+          ..clear()
+          ..addAll(studentRows.map(StudentRecord.fromDbJson));
+
+        _records
+          ..clear()
+          ..addAll(recordRows.map(AttendanceLogEntry.fromDbJson));
+
+        final names = _classes.map((c) => c.className).toList();
+        if (names.isEmpty) {
+          _selectedClass = null;
+        } else if (!names.contains(_selectedClass)) {
+          _selectedClass = names.first;
+        }
+        _isLoading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _syncError = e.toString();
+        _isLoading = false;
+      });
+    }
   }
 
   SchoolClassInfo? _getClassInfo(String? className) {
@@ -693,38 +804,58 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
   ) async {
     final now = DateTime.now();
     final dateKey = _toDateKey(_selectedDate);
+    final existing = _findRecord(student.id, dateKey);
+    final entryId = existing?.id ?? now.microsecondsSinceEpoch.toString();
 
-    setState(() {
-      _records.removeWhere(
-        (r) => r.studentId == student.id && r.dateKey == dateKey,
-      );
-      _records.insert(
-        0,
-        AttendanceLogEntry(
-          id: now.microsecondsSinceEpoch.toString(),
-          studentId: student.id,
-          studentName: student.name,
-          fatherName: student.fatherName,
-          rollNo: student.rollNo,
-          className: student.className,
-          status: status,
-          dateKey: dateKey,
-          recordedAt: now,
-        ),
-      );
-    });
+    final entry = AttendanceLogEntry(
+      id: entryId,
+      studentId: student.id,
+      studentName: student.name,
+      fatherName: student.fatherName,
+      rollNo: student.rollNo,
+      className: student.className,
+      status: status,
+      dateKey: dateKey,
+      recordedAt: now,
+    );
 
-    await _saveData();
+    try {
+      await SupabaseCloudService.upsertRow(
+        'attendance_records',
+        entry.toDbJson(),
+      );
+      if (!mounted) return;
+      setState(() {
+        _records.removeWhere(
+          (r) => r.studentId == student.id && r.dateKey == dateKey,
+        );
+        _records.insert(0, entry);
+      });
+    } catch (e) {
+      _showErrorSnack(e);
+    }
   }
 
   Future<void> _clearSingleStudentAttendance(StudentRecord student) async {
     final dateKey = _toDateKey(_selectedDate);
-    setState(() {
-      _records.removeWhere(
-        (r) => r.studentId == student.id && r.dateKey == dateKey,
-      );
-    });
-    await _saveData();
+    final existing = _findRecord(student.id, dateKey);
+    try {
+      if (existing != null && existing.id.isNotEmpty) {
+        await SupabaseCloudService.deleteByEq(
+          'attendance_records',
+          'id',
+          existing.id,
+        );
+      }
+      if (!mounted) return;
+      setState(() {
+        _records.removeWhere(
+          (r) => r.studentId == student.id && r.dateKey == dateKey,
+        );
+      });
+    } catch (e) {
+      _showErrorSnack(e);
+    }
   }
 
   Future<void> _clearEntireClassSheet() async {
@@ -736,7 +867,7 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
       builder: (dialogContext) => AlertDialog(
         title: const Text('Clear Sheet Attendance?'),
         content: Text(
-          'Erase all attendance marks for $_selectedClass on ${_formatDateOnly(_selectedDate)}?',
+          'Erase all attendance marks for $_selectedClass on ${_formatDateOnly(_selectedDate)} from cloud?',
         ),
         actions: [
           TextButton(
@@ -753,12 +884,26 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
     );
 
     if (confirm == true) {
-      setState(() {
-        _records.removeWhere(
-          (r) => r.className == _selectedClass && r.dateKey == dateKey,
-        );
-      });
-      await _saveData();
+      final toDelete = _records
+          .where((r) => r.className == _selectedClass && r.dateKey == dateKey)
+          .toList();
+      try {
+        for (final rec in toDelete) {
+          await SupabaseCloudService.deleteByEq(
+            'attendance_records',
+            'id',
+            rec.id,
+          );
+        }
+        if (!mounted) return;
+        setState(() {
+          _records.removeWhere(
+            (r) => r.className == _selectedClass && r.dateKey == dateKey,
+          );
+        });
+      } catch (e) {
+        _showErrorSnack(e);
+      }
     }
   }
 
@@ -823,74 +968,98 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
                   ? 'Not Assigned'
                   : newTeacherName;
 
-              setState(() {
+              try {
                 if (isEditing) {
                   final oldClassName = existingClass.className;
-                  final idx =
-                      _classes.indexWhere((c) => c.id == existingClass.id);
-                  if (idx != -1) {
-                    _classes[idx] = SchoolClassInfo(
-                      id: existingClass.id,
-                      className: newClassName,
-                      teacherName: finalTeacher,
-                    );
-                  }
-                  if (_selectedClass == oldClassName) {
-                    _selectedClass = newClassName;
-                  }
-                  for (int i = 0; i < _students.length; i++) {
-                    if (_students[i].className == oldClassName) {
-                      _students[i] = StudentRecord(
-                        id: _students[i].id,
-                        name: _students[i].name,
-                        fatherName: _students[i].fatherName,
-                        rollNo: _students[i].rollNo,
-                        className: newClassName,
-                        parentContact: _students[i].parentContact,
-                      );
-                    }
-                  }
-                  for (int i = 0; i < _records.length; i++) {
-                    if (_records[i].className == oldClassName) {
-                      _records[i] = AttendanceLogEntry(
-                        id: _records[i].id,
-                        studentId: _records[i].studentId,
-                        studentName: _records[i].studentName,
-                        fatherName: _records[i].fatherName,
-                        rollNo: _records[i].rollNo,
-                        className: newClassName,
-                        status: _records[i].status,
-                        dateKey: _records[i].dateKey,
-                        recordedAt: _records[i].recordedAt,
-                      );
-                    }
-                  }
-                } else {
-                  final existingIdx = _classes.indexWhere(
-                    (c) =>
-                        c.className.toLowerCase() == newClassName.toLowerCase(),
+                  final updatedClass = SchoolClassInfo(
+                    id: existingClass.id,
+                    className: newClassName,
+                    teacherName: finalTeacher,
                   );
-                  if (existingIdx != -1) {
-                    _classes[existingIdx] = SchoolClassInfo(
-                      id: _classes[existingIdx].id,
-                      className: newClassName,
-                      teacherName: finalTeacher,
-                    );
-                  } else {
-                    _classes.add(
-                      SchoolClassInfo(
-                        id: DateTime.now().microsecondsSinceEpoch.toString(),
-                        className: newClassName,
-                        teacherName: finalTeacher,
-                      ),
-                    );
-                  }
-                  _selectedClass = newClassName;
-                }
-              });
+                  await SupabaseCloudService.upsertRow(
+                    'school_classes',
+                    updatedClass.toDbJson(),
+                  );
 
-              await _saveData();
-              if (dialogContext.mounted) Navigator.pop(dialogContext);
+                  if (oldClassName != newClassName) {
+                    for (final s in _students) {
+                      if (s.className == oldClassName) {
+                        await SupabaseCloudService.upsertRow('students', {
+                          ...s.toDbJson(),
+                          'class_name': newClassName,
+                        });
+                      }
+                    }
+                    for (final r in _records) {
+                      if (r.className == oldClassName) {
+                        await SupabaseCloudService.upsertRow(
+                          'attendance_records',
+                          {
+                            ...r.toDbJson(),
+                            'class_name': newClassName,
+                          },
+                        );
+                      }
+                    }
+                  }
+
+                  if (!mounted) return;
+                  setState(() {
+                    final idx = _classes
+                        .indexWhere((c) => c.id == existingClass.id);
+                    if (idx != -1) _classes[idx] = updatedClass;
+                    if (_selectedClass == oldClassName) {
+                      _selectedClass = newClassName;
+                    }
+                    for (int i = 0; i < _students.length; i++) {
+                      if (_students[i].className == oldClassName) {
+                        _students[i] = StudentRecord(
+                          id: _students[i].id,
+                          name: _students[i].name,
+                          fatherName: _students[i].fatherName,
+                          rollNo: _students[i].rollNo,
+                          className: newClassName,
+                          parentContact: _students[i].parentContact,
+                        );
+                      }
+                    }
+                    for (int i = 0; i < _records.length; i++) {
+                      if (_records[i].className == oldClassName) {
+                        _records[i] = AttendanceLogEntry(
+                          id: _records[i].id,
+                          studentId: _records[i].studentId,
+                          studentName: _records[i].studentName,
+                          fatherName: _records[i].fatherName,
+                          rollNo: _records[i].rollNo,
+                          className: newClassName,
+                          status: _records[i].status,
+                          dateKey: _records[i].dateKey,
+                          recordedAt: _records[i].recordedAt,
+                        );
+                      }
+                    }
+                  });
+                } else {
+                  final newClass = SchoolClassInfo(
+                    id: DateTime.now().microsecondsSinceEpoch.toString(),
+                    className: newClassName,
+                    teacherName: finalTeacher,
+                  );
+                  await SupabaseCloudService.upsertRow(
+                    'school_classes',
+                    newClass.toDbJson(),
+                  );
+                  if (!mounted) return;
+                  setState(() {
+                    _classes.add(newClass);
+                    _selectedClass = newClassName;
+                  });
+                }
+
+                if (dialogContext.mounted) Navigator.pop(dialogContext);
+              } catch (e) {
+                _showErrorSnack(e);
+              }
             },
             child: Text(isEditing ? 'Update' : 'Save'),
           ),
@@ -905,7 +1074,7 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
       builder: (dialogContext) => AlertDialog(
         title: const Text('Delete Class?'),
         content: Text(
-          'Delete "${clsInfo.className}" and all its students from the list?',
+          'Delete "${clsInfo.className}" and its students from cloud database?',
         ),
         actions: [
           TextButton(
@@ -922,16 +1091,36 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
     );
 
     if (confirm == true) {
-      setState(() {
-        _classes.removeWhere((c) => c.id == clsInfo.id);
-        _students.removeWhere((s) => s.className == clsInfo.className);
-        _records.removeWhere((r) => r.className == clsInfo.className);
-        if (_selectedClass == clsInfo.className) {
-          _selectedClass =
-              _classes.isNotEmpty ? _classes.first.className : null;
-        }
-      });
-      await _saveData();
+      try {
+        await SupabaseCloudService.deleteByEq(
+          'attendance_records',
+          'class_name',
+          clsInfo.className,
+        );
+        await SupabaseCloudService.deleteByEq(
+          'students',
+          'class_name',
+          clsInfo.className,
+        );
+        await SupabaseCloudService.deleteByEq(
+          'school_classes',
+          'id',
+          clsInfo.id,
+        );
+
+        if (!mounted) return;
+        setState(() {
+          _classes.removeWhere((c) => c.id == clsInfo.id);
+          _students.removeWhere((s) => s.className == clsInfo.className);
+          _records.removeWhere((r) => r.className == clsInfo.className);
+          if (_selectedClass == clsInfo.className) {
+            _selectedClass =
+                _classes.isNotEmpty ? _classes.first.className : null;
+          }
+        });
+      } catch (e) {
+        _showErrorSnack(e);
+      }
     }
   }
 
@@ -1053,59 +1242,88 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
                 final father = fatherController.text.trim();
                 final roll = rollController.text.trim();
                 final contact = contactController.text.trim();
-
                 if (name.isEmpty) return;
 
                 final finalFather = father.isEmpty ? '-' : father;
                 final finalRoll = roll.isEmpty ? '-' : roll;
                 final finalContact = contact.isEmpty ? 'Not Provided' : contact;
 
-                setState(() {
-                  _selectedClass = targetClass;
+                try {
                   if (isEditing) {
-                    final idx = _students
-                        .indexWhere((s) => s.id == existingStudent.id);
-                    if (idx != -1) {
-                      _students[idx] = StudentRecord(
-                        id: existingStudent.id,
-                        name: name,
-                        fatherName: finalFather,
-                        rollNo: finalRoll,
-                        className: targetClass,
-                        parentContact: finalContact,
-                      );
-                    }
-                    for (int i = 0; i < _records.length; i++) {
-                      if (_records[i].studentId == existingStudent.id) {
-                        _records[i] = AttendanceLogEntry(
-                          id: _records[i].id,
-                          studentId: existingStudent.id,
-                          studentName: name,
-                          fatherName: finalFather,
-                          rollNo: finalRoll,
-                          className: targetClass,
-                          status: _records[i].status,
-                          dateKey: _records[i].dateKey,
-                          recordedAt: _records[i].recordedAt,
+                    final updated = StudentRecord(
+                      id: existingStudent.id,
+                      name: name,
+                      fatherName: finalFather,
+                      rollNo: finalRoll,
+                      className: targetClass,
+                      parentContact: finalContact,
+                    );
+                    await SupabaseCloudService.upsertRow(
+                      'students',
+                      updated.toDbJson(),
+                    );
+
+                    for (final r in _records) {
+                      if (r.studentId == existingStudent.id) {
+                        await SupabaseCloudService.upsertRow(
+                          'attendance_records',
+                          {
+                            ...r.toDbJson(),
+                            'student_name': name,
+                            'father_name': finalFather,
+                            'roll_no': finalRoll,
+                            'class_name': targetClass,
+                          },
                         );
                       }
                     }
-                  } else {
-                    _students.add(
-                      StudentRecord(
-                        id: DateTime.now().microsecondsSinceEpoch.toString(),
-                        name: name,
-                        fatherName: finalFather,
-                        rollNo: finalRoll,
-                        className: targetClass,
-                        parentContact: finalContact,
-                      ),
-                    );
-                  }
-                });
 
-                await _saveData();
-                if (dialogContext.mounted) Navigator.pop(dialogContext);
+                    if (!mounted) return;
+                    setState(() {
+                      _selectedClass = targetClass;
+                      final idx = _students
+                          .indexWhere((s) => s.id == existingStudent.id);
+                      if (idx != -1) _students[idx] = updated;
+                      for (int i = 0; i < _records.length; i++) {
+                        if (_records[i].studentId == existingStudent.id) {
+                          _records[i] = AttendanceLogEntry(
+                            id: _records[i].id,
+                            studentId: existingStudent.id,
+                            studentName: name,
+                            fatherName: finalFather,
+                            rollNo: finalRoll,
+                            className: targetClass,
+                            status: _records[i].status,
+                            dateKey: _records[i].dateKey,
+                            recordedAt: _records[i].recordedAt,
+                          );
+                        }
+                      }
+                    });
+                  } else {
+                    final newStudent = StudentRecord(
+                      id: DateTime.now().microsecondsSinceEpoch.toString(),
+                      name: name,
+                      fatherName: finalFather,
+                      rollNo: finalRoll,
+                      className: targetClass,
+                      parentContact: finalContact,
+                    );
+                    await SupabaseCloudService.upsertRow(
+                      'students',
+                      newStudent.toDbJson(),
+                    );
+                    if (!mounted) return;
+                    setState(() {
+                      _selectedClass = targetClass;
+                      _students.add(newStudent);
+                    });
+                  }
+
+                  if (dialogContext.mounted) Navigator.pop(dialogContext);
+                } catch (e) {
+                  _showErrorSnack(e);
+                }
               },
               child: Text(isEditing ? 'Update' : 'Save'),
             ),
@@ -1120,7 +1338,9 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Delete Student?'),
-        content: Text('Remove "${student.name}" and their attendance records?'),
+        content: Text(
+          'Remove "${student.name}" and their attendance records from cloud?',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
@@ -1136,11 +1356,21 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
     );
 
     if (confirm == true) {
-      setState(() {
-        _students.removeWhere((s) => s.id == student.id);
-        _records.removeWhere((r) => r.studentId == student.id);
-      });
-      await _saveData();
+      try {
+        await SupabaseCloudService.deleteByEq(
+          'attendance_records',
+          'student_id',
+          student.id,
+        );
+        await SupabaseCloudService.deleteByEq('students', 'id', student.id);
+        if (!mounted) return;
+        setState(() {
+          _students.removeWhere((s) => s.id == student.id);
+          _records.removeWhere((r) => r.studentId == student.id);
+        });
+      } catch (e) {
+        _showErrorSnack(e);
+      }
     }
   }
 
@@ -1152,7 +1382,7 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
     showDialog(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Principal Login Settings'),
+        title: const Text('Principal Login Settings (Cloud)'),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -1172,18 +1402,6 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
               TextField(
                 controller: userCtrl,
                 decoration: InputDecoration(
-                  labelText: 'Principal Username',
-                  border: const OutlineInputBorder(),
-                  suffixIcon: IconButton(
-                    icon: const Icon(Icons.clear),
-                    onPressed: () => userCtrl.clear(),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: passCtrl,
-                   decoration: InputDecoration(
                   labelText: 'Principal Username',
                   border: const OutlineInputBorder(),
                   suffixIcon: IconButton(
@@ -1219,18 +1437,26 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
               final u = userCtrl.text.trim();
               final p = passCtrl.text.trim();
               if (n.isNotEmpty && u.isNotEmpty && p.length >= 4) {
-                final prefs = await SharedPreferences.getInstance();
-                await prefs.setString('gbhss_principal_name', n);
-                await prefs.setString('gbhss_principal_username', u);
-                await prefs.setString('gbhss_principal_password', p);
-                widget.onCredentialsUpdated(n, u, p);
-                if (dialogContext.mounted) Navigator.pop(dialogContext);
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Principal login credentials updated.'),
-                    ),
-                  );
+                try {
+                  await SupabaseCloudService.upsertRow('principal_config', {
+                    'id': widget.principalId,
+                    'principal_name': n,
+                    'username': u,
+                    'password': p,
+                  });
+                  widget.onCredentialsUpdated(n, u, p);
+                  if (dialogContext.mounted) Navigator.pop(dialogContext);
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text(
+                          'Principal login credentials updated on cloud.',
+                        ),
+                      ),
+                    );
+                  }
+                } catch (e) {
+                  _showErrorSnack(e);
                 }
               }
             },
@@ -1312,24 +1538,31 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
             FilledButton(
               onPressed: () async {
                 final now = DateTime.now();
-                setState(() {
-                  final idx = _records.indexWhere((r) => r.id == rec.id);
-                  if (idx != -1) {
-                    _records[idx] = AttendanceLogEntry(
-                      id: rec.id,
-                      studentId: rec.studentId,
-                      studentName: rec.studentName,
-                      fatherName: rec.fatherName,
-                      rollNo: rec.rollNo,
-                      className: rec.className,
-                      status: selectedStatus,
-                      dateKey: rec.dateKey,
-                      recordedAt: now,
-                    );
-                  }
-                });
-                await _saveData();
-                if (dialogContext.mounted) Navigator.pop(dialogContext);
+                final updated = AttendanceLogEntry(
+                  id: rec.id,
+                  studentId: rec.studentId,
+                  studentName: rec.studentName,
+                  fatherName: rec.fatherName,
+                  rollNo: rec.rollNo,
+                  className: rec.className,
+                  status: selectedStatus,
+                  dateKey: rec.dateKey,
+                  recordedAt: now,
+                );
+                try {
+                  await SupabaseCloudService.upsertRow(
+                    'attendance_records',
+                    updated.toDbJson(),
+                  );
+                  if (!mounted) return;
+                  setState(() {
+                    final idx = _records.indexWhere((r) => r.id == rec.id);
+                    if (idx != -1) _records[idx] = updated;
+                  });
+                  if (dialogContext.mounted) Navigator.pop(dialogContext);
+                } catch (e) {
+                  _showErrorSnack(e);
+                }
               },
               child: const Text('Update'),
             ),
@@ -1340,10 +1573,15 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
   }
 
   Future<void> _deleteSingleLog(AttendanceLogEntry rec) async {
-    setState(() {
-      _records.removeWhere((r) => r.id == rec.id);
-    });
-    await _saveData();
+    try {
+      await SupabaseCloudService.deleteByEq('attendance_records', 'id', rec.id);
+      if (!mounted) return;
+      setState(() {
+        _records.removeWhere((r) => r.id == rec.id);
+      });
+    } catch (e) {
+      _showErrorSnack(e);
+    }
   }
 
   Future<void> _clearAllLogs() async {
@@ -1351,7 +1589,9 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Clear All Logs?'),
-        content: const Text('Erase all saved attendance history records?'),
+        content: const Text(
+          'Erase all saved attendance history records from cloud database?',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
@@ -1367,8 +1607,13 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
     );
 
     if (confirm == true) {
-      setState(() => _records.clear());
-      await _saveData();
+      try {
+        await SupabaseCloudService.deleteAllRows('attendance_records');
+        if (!mounted) return;
+        setState(() => _records.clear());
+      } catch (e) {
+        _showErrorSnack(e);
+      }
     }
   }
 
@@ -1383,8 +1628,7 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
       setState(() => _selectedDate = picked);
     }
   }
-
-  Widget _buildSchoolHeaderBanner() {
+    Widget _buildSchoolHeaderBanner() {
     final currentClassInfo = _getClassInfo(_selectedClass);
 
     return Card(
@@ -1423,16 +1667,16 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
                       ),
                       const SizedBox(height: 3),
                       const Text(
-                        'District Thatta • Sindh',
+                        'District Thatta • Sindh (Cloud Connected)',
                         style: TextStyle(
                           color: Color(0xFFFDE047),
-                          fontSize: 13,
+                          fontSize: 12,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
                       const SizedBox(height: 3),
                       Text(
-                        'Authorized by Principal: ${widget.principalName}',
+                        'Principal: ${widget.principalName}',
                         style: const TextStyle(
                           color: Colors.white70,
                           fontSize: 11,
@@ -1495,9 +1739,6 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
     );
   }
 
-  // ==========================================================================
-  // TAB 0: DAILY ATTENDANCE SHEET
-  // ==========================================================================
   Widget _buildAttendanceSheetTab() {
     final dateKey = _toDateKey(_selectedDate);
     final classStudents = _selectedClass == null
@@ -1726,9 +1967,6 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
     );
   }
 
-  // ==========================================================================
-  // TAB 1: SEPARATE STUDENT LIST PER CLASS
-  // ==========================================================================
   Widget _buildStudentsTab() {
     final classInfo = _getClassInfo(_selectedClass);
     final classStudents = _selectedClass == null
@@ -1829,11 +2067,7 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
       ],
     );
   }
-
-  // ==========================================================================
-  // TAB 2: MONTHLY RESULT PER CLASS & STUDENT
-  // ==========================================================================
-  Widget _buildMonthlyResultTab() {
+    Widget _buildMonthlyResultTab() {
     final classInfo = _getClassInfo(_selectedClass);
     final classStudents = _selectedClass == null
         ? <StudentRecord>[]
@@ -1889,10 +2123,7 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
                           labelText: 'Year',
                           border: OutlineInputBorder(),
                         ),
-                        items: List.generate(
-                          8,
-                          (i) => 2024 + i,
-                        )
+                        items: List.generate(8, (i) => 2024 + i)
                             .map(
                               (yr) => DropdownMenuItem(
                                 value: yr,
@@ -2046,9 +2277,6 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
     );
   }
 
-  // ==========================================================================
-  // TAB 3: CLASSES & CLASS TEACHERS
-  // ==========================================================================
   Widget _buildClassesTab() {
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -2104,9 +2332,6 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
     );
   }
 
-  // ==========================================================================
-  // TAB 4: ATTENDANCE LOG
-  // ==========================================================================
   Widget _buildHistoryTab() {
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -2174,7 +2399,44 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
   Widget build(BuildContext context) {
     if (_isLoading) {
       return const Scaffold(
-        body: Center(child: CircularProgressIndicator()),
+        body: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CircularProgressIndicator(),
+              SizedBox(height: 12),
+              Text('Syncing with Supabase Cloud...'),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (_syncError != null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('GBHSS Ahmed Khan Baloch')),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.cloud_off, size: 48, color: Colors.red),
+                const SizedBox(height: 12),
+                Text(
+                  'Could not load cloud data:\n$_syncError',
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 16),
+                FilledButton.icon(
+                  onPressed: _loadAllFromCloud,
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Retry Sync'),
+                ),
+              ],
+            ),
+          ),
+        ),
       );
     }
 
@@ -2198,6 +2460,11 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
       appBar: AppBar(
         title: Text(titles[_selectedIndex]),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.sync, color: Color(0xFF0B532C)),
+            tooltip: 'Sync Cloud Data',
+            onPressed: _loadAllFromCloud,
+          ),
           IconButton(
             icon: const Icon(Icons.lock, color: Color(0xFF0B532C)),
             tooltip: 'Lock Session (Principal Only)',
@@ -2271,15 +2538,6 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
               },
             ),
             ListTile(
-              leading: const Icon(Icons.class_, color: Colors.teal),
-              title: const Text('Classes & Teachers'),
-              selected: _selectedIndex == 3,
-              onTap: () {
-                setState(() => _selectedIndex = 3);
-                Navigator.pop(context);
-              },
-            ),
-            ListTile(
               leading: const Icon(Icons.schedule, color: Colors.amber),
               title: const Text('Attendance Log'),
               selected: _selectedIndex == 4,
@@ -2289,6 +2547,14 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
               },
             ),
             const Divider(),
+            ListTile(
+              leading: const Icon(Icons.sync, color: Colors.blue),
+              title: const Text('Refresh / Sync Cloud'),
+              onTap: () {
+                Navigator.pop(context);
+                _loadAllFromCloud();
+              },
+            ),
             ListTile(
               leading: const Icon(
                 Icons.admin_panel_settings,
@@ -2349,9 +2615,6 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
   }
 }
 
-// ============================================================================
-// INDIVIDUAL STUDENT ATTENDANCE SHEET & OFFICIAL RECEIPT / INVOICE SCREEN
-// ============================================================================
 class StudentIndividualSheetScreen extends StatefulWidget {
   final StudentRecord student;
   final String teacherName;
@@ -2368,7 +2631,7 @@ class StudentIndividualSheetScreen extends StatefulWidget {
     required this.allRecords,
     required this.initialMonth,
     required this.initialYear,
-  });
+    });
 
   @override
   State<StudentIndividualSheetScreen> createState() =>
@@ -2414,7 +2677,7 @@ class _StudentIndividualSheetScreenState
     final pct = total > 0 ? (pCount / total) * 100.0 : 0.0;
 
     final receiptNo =
-        'AKB-${_year}${_month.toString().padLeft(2, '0')}-${widget.student.rollNo}';
+        'AKB-$_year${_month.toString().padLeft(2, '0')}-${widget.student.rollNo}';
     final issuedAt = _formatDateTime(DateTime.now());
 
     final receiptSummaryText = '''
@@ -2451,7 +2714,6 @@ Authorized By  : Principal ${widget.principalName}
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          // Month & Year Selector
           Row(
             children: [
               Expanded(
@@ -2494,8 +2756,6 @@ Authorized By  : Principal ${widget.principalName}
             ],
           ),
           const SizedBox(height: 14),
-
-          // OFFICIAL RECEIPT / INVOICE CARD
           Card(
             elevation: 3,
             shape: RoundedRectangleBorder(
@@ -2598,7 +2858,6 @@ Authorized By  : Principal ${widget.principalName}
               ),
             ),
           ),
-
           const SizedBox(height: 16),
           const Text(
             'Individual Date-by-Date Attendance Sheet',
@@ -2667,3 +2926,4 @@ Authorized By  : Principal ${widget.principalName}
     );
   }
 }
+    
