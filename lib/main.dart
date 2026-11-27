@@ -23,7 +23,7 @@ class SupabaseConfig {
 }
 
 class SupabaseCloudService {
-  static Future<List>> fetchRows(
+  static Future fetchRows(
     String table, {
     String? querySuffix,
   }) async {
@@ -33,18 +33,22 @@ class SupabaseCloudService {
     if (res.statusCode >= 200 && res.statusCode < 300) {
       final decoded = jsonDecode(res.body);
       if (decoded is List) {
-        return decoded
-            .map((e) => Map<String, dynamic>.from(e as Map))
-            .toList();
+        final List result = [];
+        for (final item in decoded) {
+          if (item is Map) {
+            result.add(Map.from(item));
+          }
+        }
+        return result;
       }
       return [];
     }
-    throw Exception('Supabase GET ($table) failed [${res.statusCode}]:${res.body}');
+    throw Exception('Supabase GET ($table) failed [${res.statusCode}]: ${res.body}');
   }
 
-  static Future<void> upsertRow(
+  static Future upsertRow(
     String table,
-    Map<String, dynamic> data,
+    Map data,
   ) async {
     final uri = Uri.parse('${SupabaseConfig.restBaseUrl}/$table');
     final res = await http.post(
@@ -54,12 +58,12 @@ class SupabaseCloudService {
     );
     if (res.statusCode < 200 || res.statusCode >= 300) {
       throw Exception(
-        'Supabase UPSERT ($table) failed [${res.statusCode}]:${res.body}',
+        'Supabase UPSERT ($table) failed [${res.statusCode}]: ${res.body}',
       );
     }
   }
 
-  static Future<void> deleteByEq(
+  static Future deleteByEq(
     String table,
     String column,
     String value,
@@ -71,17 +75,17 @@ class SupabaseCloudService {
     final res = await http.delete(uri, headers: SupabaseConfig.headers);
     if (res.statusCode < 200 || res.statusCode >= 300) {
       throw Exception(
-        'Supabase DELETE ($table) failed [${res.statusCode}]:${res.body}',
+        'Supabase DELETE ($table) failed [${res.statusCode}]: ${res.body}',
       );
     }
   }
 
-  static Future<void> deleteAllRows(String table) async {
+  static Future deleteAllRows(String table) async {
     final uri = Uri.parse('${SupabaseConfig.restBaseUrl}/$table?id=not.is.null');
     final res = await http.delete(uri, headers: SupabaseConfig.headers);
     if (res.statusCode < 200 || res.statusCode >= 300) {
       throw Exception(
-        'Supabase CLEAR ($table) failed [${res.statusCode}]:${res.body}',
+        'Supabase CLEAR ($table) failed [${res.statusCode}]: ${res.body}',
       );
     }
   }
