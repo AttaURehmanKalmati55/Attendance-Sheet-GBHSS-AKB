@@ -413,7 +413,7 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
   Widget _buildSchoolLogo({double size = 74}) {
     return ClipOval(
       child: Image.asset(
-        'assets/images/school_logo.png',
+        'assets/images/school_logo_logo.png',
         width: size,
         height: size,
         fit: BoxFit.cover,
@@ -636,8 +636,8 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
                           selectedColor: Colors.red.shade100,
                           onSelected: (_) => _markStudentAttendance(
                             student,
-                            AttendanceStatus.absent,
-                            ),
+                             AttendanceStatus.absent,
+                          ),
                         ),
                         ChoiceChip(
                           label: const Text('Leave'),
