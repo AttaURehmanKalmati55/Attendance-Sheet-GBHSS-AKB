@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -19,7 +20,7 @@ class SchoolAttendanceApp extends StatelessWidget {
         colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF0B532C)),
         useMaterial3: true,
       ),
-      home: const AttendanceHomeScreen(),
+      home: const PrincipalAuthGate(),
     );
   }
 }
@@ -42,33 +43,104 @@ String _formatDateTime(DateTime dt) {
   return '$d/$m/$y • $h:$min $period';
 }
 
+String _monthName(int month) {
+  const names = [
+    'January',
+    'February',
+    'March',
+    'April',
+    'May',
+    'June',
+    'July',
+    'August',
+    'September',
+    'October',
+    'November',
+    'December',
+  ];
+  return names[(month - 1).clamp(0, 11)];
+}
+
+Widget buildSchoolLogo({double size = 72}) {
+  return ClipOval(
+    child: Image.asset(
+      'assets/images/school_logo_logo.png',
+      width: size,
+      height: size,
+      fit: BoxFit.cover,
+      errorBuilder: (_, __, ___) => CircleAvatar(
+        radius: size / 2,
+        backgroundColor: const Color(0xFF0B532C),
+        child: Icon(
+          Icons.school,
+          color: Colors.amber.shade400,
+          size: size * 0.52,
+        ),
+      ),
+    ),
+  );
+}
+
 enum AttendanceStatus { present, absent, leave }
+
+class SchoolClassInfo {
+  final String id;
+  final String className;
+  final String teacherName;
+
+  SchoolClassInfo({
+    required this.id,
+    required this.className,
+    required this.teacherName,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'className': className,
+        'teacherName': teacherName,
+      };
+
+  factory SchoolClassInfo.fromJson(Map<String, dynamic> json) =>
+      SchoolClassInfo(
+        id: json['id']?.toString() ?? '',
+        className: json['className']?.toString() ?? '',
+        teacherName: json['teacherName']?.toString() ?? '',
+      );
+}
 
 class StudentRecord {
   final String id;
   final String name;
+  final String fatherName;
   final String rollNo;
   final String className;
+  final String parentContact;
 
   StudentRecord({
     required this.id,
     required this.name,
+    required this.fatherName,
     required this.rollNo,
     required this.className,
+    required this.parentContact,
   });
 
   Map<String, dynamic> toJson() => {
         'id': id,
         'name': name,
+        'fatherName': fatherName,
         'rollNo': rollNo,
         'className': className,
+        'parentContact': parentContact,
       };
 
   factory StudentRecord.fromJson(Map<String, dynamic> json) => StudentRecord(
         id: json['id']?.toString() ?? '',
         name: json['name']?.toString() ?? '',
+        fatherName: json['fatherName']?.toString() ?? '',
         rollNo: json['rollNo']?.toString() ?? '',
         className: json['className']?.toString() ?? '',
+        parentContact: json['parentContact']?.toString() ?? '',
       );
 }
 
@@ -76,16 +148,18 @@ class AttendanceLogEntry {
   final String id;
   final String studentId;
   final String studentName;
+  final String fatherName;
   final String rollNo;
   final String className;
   final AttendanceStatus status;
-  final String dateKey;
+  final String dateKey; // yyyy-MM-dd
   final DateTime recordedAt;
 
   AttendanceLogEntry({
     required this.id,
     required this.studentId,
     required this.studentName,
+    required this.fatherName,
     required this.rollNo,
     required this.className,
     required this.status,
@@ -97,6 +171,7 @@ class AttendanceLogEntry {
         'id': id,
         'studentId': studentId,
         'studentName': studentName,
+        'fatherName': fatherName,
         'rollNo': rollNo,
         'className': className,
         'status': status.name,
@@ -115,6 +190,7 @@ class AttendanceLogEntry {
       id: json['id']?.toString() ?? '',
       studentId: json['studentId']?.toString() ?? '',
       studentName: json['studentName']?.toString() ?? '',
+      fatherName: json['fatherName']?.toString() ?? '',
       rollNo: json['rollNo']?.toString() ?? '',
       className: json['className']?.toString() ?? '',
       status: parsedStatus,
@@ -126,8 +202,355 @@ class AttendanceLogEntry {
   }
 }
 
+// ============================================================================
+// PRINCIPAL-ONLY AUTHENTICATION GATE
+// ============================================================================
+class PrincipalAuthGate extends StatefulWidget {
+  const PrincipalAuthGate({super.key});
+
+  @override
+  State<PrincipalAuthGate> createState() => _PrincipalAuthGateState();
+}
+
+class _PrincipalAuthGateState extends State<PrincipalAuthGate> {
+  static const String _principalNameKey = 'gbhss_principal_name';
+  static const String _principalUserKey = 'gbhss_principal_username';
+  static const String _principalPassKey = 'gbhss_principal_password';
+
+  bool _isLoading = true;
+  bool _isUnlocked = false;
+  bool _obscurePassword = true;
+
+  String? _savedPrincipalName;
+  String? _savedUsername;
+  String? _savedPassword;
+  String? _errorMessage;
+
+  final _nameController = TextEditingController();
+  final _userController = TextEditingController();
+  final _passController = TextEditingController();
+  final _confirmPassController = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _loadPrincipalCredentials();
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _userController.dispose();
+    _passController.dispose();
+    _confirmPassController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadPrincipalCredentials() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    setState(() {
+      _savedPrincipalName = prefs.getString(_principalNameKey);
+      _savedUsername = prefs.getString(_principalUserKey);
+      _savedPassword = prefs.getString(_principalPassKey);
+      _isLoading = false;
+    });
+  }
+
+  bool get _hasConfiguredPrincipal =>
+      _savedUsername != null &&
+      _savedUsername!.isNotEmpty &&
+      _savedPassword != null &&
+      _savedPassword!.isNotEmpty;
+
+  Future<void> _registerPrincipal() async {
+    final pName = _nameController.text.trim();
+    final user = _userController.text.trim();
+    final pass = _passController.text.trim();
+    final confirm = _confirmPassController.text.trim();
+
+    if (pName.isEmpty || user.isEmpty || pass.isEmpty) {
+      setState(() => _errorMessage = 'Please fill all Principal details.');
+      return;
+    }
+    if (pass.length < 4) {
+      setState(() => _errorMessage = 'Password/PIN must be at least 4 characters.');
+      return;
+    }
+    if (pass != confirm) {
+      setState(() => _errorMessage = 'Passwords do not match.');
+      return;
+    }
+
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_principalNameKey, pName);
+    await prefs.setString(_principalUserKey, user);
+    await prefs.setString(_principalPassKey, pass);
+
+    setState(() {
+      _savedPrincipalName = pName;
+      _savedUsername = user;
+      _savedPassword = pass;
+      _errorMessage = null;
+      _isUnlocked = true;
+    });
+  }
+
+  void _verifyPrincipalLogin() {
+    final user = _userController.text.trim();
+    final pass = _passController.text.trim();
+
+    if (user == _savedUsername && pass == _savedPassword) {
+      setState(() {
+        _errorMessage = null;
+        _isUnlocked = true;
+      });
+    } else {
+      setState(() {
+        _errorMessage =
+            'Access Denied: Only the Principal can log in and unlock the system.';
+      });
+    }
+  }
+
+  void _lockSession() {
+    _userController.clear();
+    _passController.clear();
+    setState(() {
+      _isUnlocked = false;
+      _errorMessage = null;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_isLoading) {
+      return const Scaffold(
+        body: Center(child: CircularProgressIndicator()),
+      );
+    }
+
+    if (_isUnlocked) {
+      return AttendanceHomeScreen(
+        principalName: _savedPrincipalName ?? 'Principal',
+        principalUsername: _savedUsername ?? '',
+        onLockSession: _lockSession,
+        onCredentialsUpdated: (newName, newUser, newPass) {
+          setState(() {
+            _savedPrincipalName = newName;
+            _savedUsername = newUser;
+            _savedPassword = newPass;
+          });
+        },
+      );
+    }
+
+    final isSetupMode = !_hasConfiguredPrincipal;
+
+    return Scaffold(
+      backgroundColor: const Color(0xFFF3F6F4),
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(20),
+            child: Card(
+              elevation: 3,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(18),
+                side: const BorderSide(color: Color(0xFF0B532C), width: 1.5),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(3),
+                      decoration: const BoxDecoration(
+                        color: Color(0xFFD4AF37),
+                        shape: BoxShape.circle,
+                      ),
+                      child: buildSchoolLogo(size: 86),
+                    ),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'GBHSS Ahmed Khan Baloch',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 19,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF0B532C),
+                      ),
+                    ),
+                    const Text(
+                      'District Thatta • Sindh',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.black54,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.amber.shade50,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: Colors.amber.shade400),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.admin_panel_settings,
+                            color: Color(0xFF0B532C),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              isSetupMode
+                                  ? 'Principal Initial Setup: Create Principal login credentials. Teachers cannot log in directly.'
+                                  : 'Principal Login Only: Only the Principal can log in to authorize teachers.',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    if (isSetupMode) ...[
+                      TextField(
+                        controller: _nameController,
+                        decoration: InputDecoration(
+                          labelText: 'Principal Full Name',
+                          prefixIcon: const Icon(Icons.person),
+                          border: const OutlineInputBorder(),
+                          suffixIcon: IconButton(
+                            icon: const Icon(Icons.clear),
+                            onPressed: () => _nameController.clear(),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                    TextField(
+                      controller: _userController,
+                      decoration: InputDecoration(
+                        labelText: 'Principal Username / ID',
+                        prefixIcon: const Icon(Icons.badge),
+                        border: const OutlineInputBorder(),
+                        suffixIcon: IconButton(
+                          icon: const Icon(Icons.clear),
+                          onPressed: () => _userController.clear(),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _passController,
+                      obscureText: _obscurePassword,
+                      decoration: InputDecoration(
+                        labelText: 'Principal Password / PIN',
+                        prefixIcon: const Icon(Icons.lock),
+                        border: const OutlineInputBorder(),
+                        suffixIcon: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              icon: Icon(
+                                _obscurePassword
+                                    ? Icons.visibility
+                                    : Icons.visibility_off,
+                              ),
+                              onPressed: () => setState(
+                                () => _obscurePassword = !_obscurePassword,
+                              ),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.clear),
+                              onPressed: () => _passController.clear(),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    if (isSetupMode) ...[
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _confirmPassController,
+                        obscureText: _obscurePassword,
+                        decoration: InputDecoration(
+                          labelText: 'Confirm Password / PIN',
+                          prefixIcon: const Icon(Icons.lock_outline),
+                          border: const OutlineInputBorder(),
+                          suffixIcon: IconButton(
+                            icon: const Icon(Icons.clear),
+                            onPressed: () => _confirmPassController.clear(),
+                          ),
+                        ),
+                      ),
+                    ],
+                    if (_errorMessage != null) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        _errorMessage!,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          color: Colors.red,
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 18),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 48,
+                      child: FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFF0B532C),
+                        ),
+                        onPressed: isSetupMode
+                            ? _registerPrincipal
+                            : _verifyPrincipalLogin,
+                        icon: const Icon(Icons.login),
+                        label: Text(
+                          isSetupMode
+                              ? 'Save Principal Account & Unlock'
+                              : 'Principal Login & Unlock for Teachers',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ============================================================================
+// MAIN ATTENDANCE & SCHOOL MANAGEMENT SCREEN
+// ============================================================================
 class AttendanceHomeScreen extends StatefulWidget {
-  const AttendanceHomeScreen({super.key});
+  final String principalName;
+  final String principalUsername;
+  final VoidCallback onLockSession;
+  final void Function(String name, String username, String password)
+      onCredentialsUpdated;
+
+  const AttendanceHomeScreen({
+    super.key,
+    required this.principalName,
+    required this.principalUsername,
+    required this.onLockSession,
+    required this.onCredentialsUpdated,
+  });
 
   @override
   State<AttendanceHomeScreen> createState() => _AttendanceHomeScreenState();
@@ -135,16 +558,20 @@ class AttendanceHomeScreen extends StatefulWidget {
 
 class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
     with WidgetsBindingObserver {
-  static const String _classesKey = 'school_attendance_classes';
-  static const String _studentsKey = 'school_attendance_students';
-  static const String _recordsKey = 'school_attendance_records';
+  static const String _classesInfoKey = 'gbhss_classes_info_v2';
+  static const String _studentsKey = 'gbhss_students_v2';
+  static const String _recordsKey = 'gbhss_records_v2';
 
+  // 0: Daily Sheet, 1: Students (Class-wise), 2: Monthly Result, 3: Classes & Teachers, 4: Activity Log
   int _selectedIndex = 0;
   bool _isLoading = true;
 
-  final List<String> _classes = [];
+  final List<SchoolClassInfo> _classes = [];
   String? _selectedClass;
   DateTime _selectedDate = DateTime.now();
+
+  int _selectedReportMonth = DateTime.now().month;
+  int _selectedReportYear = DateTime.now().year;
 
   final List<StudentRecord> _students = [];
   final List<AttendanceLogEntry> _records = [];
@@ -181,12 +608,16 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
   Future<void> _loadSavedData() async {
     final prefs = await SharedPreferences.getInstance();
 
-    final classesRaw = prefs.getString(_classesKey);
+    final classesRaw = prefs.getString(_classesInfoKey);
     if (classesRaw != null && classesRaw.isNotEmpty) {
       final decoded = jsonDecode(classesRaw) as List<dynamic>;
       _classes
         ..clear()
-        ..addAll(decoded.map((e) => e.toString()));
+        ..addAll(
+          decoded.map(
+            (e) => SchoolClassInfo.fromJson(e as Map<String, dynamic>),
+          ),
+        );
     }
 
     final studentsRaw = prefs.getString(_studentsKey);
@@ -215,8 +646,9 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
 
     if (!mounted) return;
     setState(() {
-      if (_classes.isNotEmpty && !_classes.contains(_selectedClass)) {
-        _selectedClass = _classes.first;
+      final names = _classes.map((c) => c.className).toList();
+      if (names.isNotEmpty && !names.contains(_selectedClass)) {
+        _selectedClass = names.first;
       }
       _isLoading = false;
     });
@@ -224,7 +656,10 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
 
   Future<void> _saveData() async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_classesKey, jsonEncode(_classes));
+    await prefs.setString(
+      _classesInfoKey,
+      jsonEncode(_classes.map((c) => c.toJson()).toList()),
+    );
     await prefs.setString(
       _studentsKey,
       jsonEncode(_students.map((s) => s.toJson()).toList()),
@@ -233,6 +668,14 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
       _recordsKey,
       jsonEncode(_records.map((r) => r.toJson()).toList()),
     );
+  }
+
+  SchoolClassInfo? _getClassInfo(String? className) {
+    if (className == null) return null;
+    for (final c in _classes) {
+      if (c.className == className) return c;
+    }
+    return null;
   }
 
   AttendanceLogEntry? _findRecord(String studentId, String dateKey) {
@@ -261,6 +704,7 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
           id: now.microsecondsSinceEpoch.toString(),
           studentId: student.id,
           studentName: student.name,
+          fatherName: student.fatherName,
           rollNo: student.rollNo,
           className: student.className,
           status: status,
@@ -318,25 +762,50 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
     }
   }
 
-  void _showAddOrEditClassDialog({String? existingClass}) {
-    final controller = TextEditingController(text: existingClass ?? '');
+  void _showAddOrEditClassDialog({SchoolClassInfo? existingClass}) {
     final isEditing = existingClass != null;
+    final classController =
+        TextEditingController(text: existingClass?.className ?? '');
+    final teacherController =
+        TextEditingController(text: existingClass?.teacherName ?? '');
 
     showDialog(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: Text(isEditing ? 'Edit Class Name' : 'Add Class / Section'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          decoration: InputDecoration(
-            labelText: 'Class Name (e.g. Class 9-A)',
-            border: const OutlineInputBorder(),
-            suffixIcon: IconButton(
-              icon: const Icon(Icons.clear),
-              tooltip: 'Erase text',
-              onPressed: () => controller.clear(),
-            ),
+        title: Text(
+          isEditing
+              ? 'Edit Class & Class Teacher'
+              : 'Add Class & Class Teacher',
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: classController,
+                autofocus: true,
+                decoration: InputDecoration(
+                  labelText: 'Class Name (e.g. Class 9-A)',
+                  border: const OutlineInputBorder(),
+                  suffixIcon: IconButton(
+                    icon: const Icon(Icons.clear),
+                    onPressed: () => classController.clear(),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: teacherController,
+                decoration: InputDecoration(
+                  labelText: 'Class Teacher Name (Manual Entry)',
+                  border: const OutlineInputBorder(),
+                  suffixIcon: IconButton(
+                    icon: const Icon(Icons.clear),
+                    onPressed: () => teacherController.clear(),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
         actions: [
@@ -346,36 +815,50 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
           ),
           FilledButton(
             onPressed: () async {
-              final newName = controller.text.trim();
-              if (newName.isEmpty) return;
+              final newClassName = classController.text.trim();
+              final newTeacherName = teacherController.text.trim();
+              if (newClassName.isEmpty) return;
+
+              final finalTeacher = newTeacherName.isEmpty
+                  ? 'Not Assigned'
+                  : newTeacherName;
 
               setState(() {
                 if (isEditing) {
-                  final idx = _classes.indexOf(existingClass);
+                  final oldClassName = existingClass.className;
+                  final idx =
+                      _classes.indexWhere((c) => c.id == existingClass.id);
                   if (idx != -1) {
-                    _classes[idx] = newName;
+                    _classes[idx] = SchoolClassInfo(
+                      id: existingClass.id,
+                      className: newClassName,
+                      teacherName: finalTeacher,
+                    );
                   }
-                  if (_selectedClass == existingClass) {
-                    _selectedClass = newName;
+                  if (_selectedClass == oldClassName) {
+                    _selectedClass = newClassName;
                   }
                   for (int i = 0; i < _students.length; i++) {
-                    if (_students[i].className == existingClass) {
+                    if (_students[i].className == oldClassName) {
                       _students[i] = StudentRecord(
                         id: _students[i].id,
                         name: _students[i].name,
+                        fatherName: _students[i].fatherName,
                         rollNo: _students[i].rollNo,
-                        className: newName,
+                        className: newClassName,
+                        parentContact: _students[i].parentContact,
                       );
                     }
                   }
                   for (int i = 0; i < _records.length; i++) {
-                    if (_records[i].className == existingClass) {
+                    if (_records[i].className == oldClassName) {
                       _records[i] = AttendanceLogEntry(
                         id: _records[i].id,
                         studentId: _records[i].studentId,
                         studentName: _records[i].studentName,
+                        fatherName: _records[i].fatherName,
                         rollNo: _records[i].rollNo,
-                        className: newName,
+                        className: newClassName,
                         status: _records[i].status,
                         dateKey: _records[i].dateKey,
                         recordedAt: _records[i].recordedAt,
@@ -383,30 +866,46 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
                     }
                   }
                 } else {
-                  if (!_classes.contains(newName)) {
-                    _classes.add(newName);
+                  final existingIdx = _classes.indexWhere(
+                    (c) =>
+                        c.className.toLowerCase() == newClassName.toLowerCase(),
+                  );
+                  if (existingIdx != -1) {
+                    _classes[existingIdx] = SchoolClassInfo(
+                      id: _classes[existingIdx].id,
+                      className: newClassName,
+                      teacherName: finalTeacher,
+                    );
+                  } else {
+                    _classes.add(
+                      SchoolClassInfo(
+                        id: DateTime.now().microsecondsSinceEpoch.toString(),
+                        className: newClassName,
+                        teacherName: finalTeacher,
+                      ),
+                    );
                   }
-                  _selectedClass = newName;
+                  _selectedClass = newClassName;
                 }
               });
 
               await _saveData();
               if (dialogContext.mounted) Navigator.pop(dialogContext);
             },
-            child: Text(isEditing ? 'Update' : 'Add'),
+            child: Text(isEditing ? 'Update' : 'Save'),
           ),
         ],
       ),
     );
   }
 
-  Future<void> _deleteClass(String className) async {
+  Future<void> _deleteClass(SchoolClassInfo clsInfo) async {
     final confirm = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Delete Class?'),
         content: Text(
-          'Delete "$className" and all its students from the list?',
+          'Delete "${clsInfo.className}" and all its students from the list?',
         ),
         actions: [
           TextButton(
@@ -424,11 +923,12 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
 
     if (confirm == true) {
       setState(() {
-        _classes.remove(className);
-        _students.removeWhere((s) => s.className == className);
-        _records.removeWhere((r) => r.className == className);
-        if (_selectedClass == className) {
-          _selectedClass = _classes.isNotEmpty ? _classes.first : null;
+        _classes.removeWhere((c) => c.id == clsInfo.id);
+        _students.removeWhere((s) => s.className == clsInfo.className);
+        _records.removeWhere((r) => r.className == clsInfo.className);
+        if (_selectedClass == clsInfo.className) {
+          _selectedClass =
+              _classes.isNotEmpty ? _classes.first.className : null;
         }
       });
       await _saveData();
@@ -438,7 +938,9 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
   void _showAddOrEditStudentDialog({StudentRecord? existingStudent}) {
     if (_classes.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please add a class first.')),
+        const SnackBar(
+          content: Text('Please add a Class & Class Teacher first.'),
+        ),
       );
       return;
     }
@@ -446,68 +948,99 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
     final isEditing = existingStudent != null;
     final nameController =
         TextEditingController(text: existingStudent?.name ?? '');
+    final fatherController =
+        TextEditingController(text: existingStudent?.fatherName ?? '');
     final rollController = TextEditingController(
       text: (existingStudent != null && existingStudent.rollNo != '-')
           ? existingStudent.rollNo
           : '',
     );
-    String targetClass = existingStudent?.className ??
-        (_selectedClass ?? _classes.first);
-    if (!_classes.contains(targetClass)) {
-      targetClass = _classes.first;
+    final contactController =
+        TextEditingController(text: existingStudent?.parentContact ?? '');
+
+    final classNames = _classes.map((c) => c.className).toList();
+    String targetClass =
+        existingStudent?.className ?? (_selectedClass ?? classNames.first);
+    if (!classNames.contains(targetClass)) {
+      targetClass = classNames.first;
     }
 
     showDialog(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setModalState) => AlertDialog(
-          title: Text(isEditing ? 'Edit Student' : 'Add Student'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: nameController,
-                autofocus: true,
-                decoration: InputDecoration(
-                  labelText: 'Student Name',
-                  border: const OutlineInputBorder(),
-                  suffixIcon: IconButton(
-                    icon: const Icon(Icons.clear),
-                    tooltip: 'Erase name',
-                    onPressed: () => nameController.clear(),
+          title: Text(isEditing ? 'Edit Student Details' : 'Add Student'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: nameController,
+                  autofocus: true,
+                  decoration: InputDecoration(
+                    labelText: 'Student Name',
+                    border: const OutlineInputBorder(),
+                    suffixIcon: IconButton(
+                      icon: const Icon(Icons.clear),
+                      onPressed: () => nameController.clear(),
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: rollController,
-                decoration: InputDecoration(
-                  labelText: 'Roll Number',
-                  border: const OutlineInputBorder(),
-                  suffixIcon: IconButton(
-                    icon: const Icon(Icons.clear),
-                    tooltip: 'Erase roll number',
-                    onPressed: () => rollController.clear(),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: fatherController,
+                  decoration: InputDecoration(
+                    labelText: 'Father Name',
+                    border: const OutlineInputBorder(),
+                    suffixIcon: IconButton(
+                      icon: const Icon(Icons.clear),
+                      onPressed: () => fatherController.clear(),
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(height: 10),
-              DropdownButtonFormField<String>(
-                value: targetClass,
-                decoration: const InputDecoration(
-                  labelText: 'Class',
-                  border: OutlineInputBorder(),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: rollController,
+                  decoration: InputDecoration(
+                    labelText: 'Roll Number',
+                    border: const OutlineInputBorder(),
+                    suffixIcon: IconButton(
+                      icon: const Icon(Icons.clear),
+                      onPressed: () => rollController.clear(),
+                    ),
+                  ),
                 ),
-                items: _classes
-                    .map((c) => DropdownMenuItem(value: c, child: Text(c)))
-                    .toList(),
-                onChanged: (val) {
-                  if (val != null) {
-                    setModalState(() => targetClass = val);
-                  }
-                },
-              ),
-            ],
+                const SizedBox(height: 10),
+                TextField(
+                  controller: contactController,
+                  keyboardType: TextInputType.phone,
+                  decoration: InputDecoration(
+                    labelText: 'Parent Contact Number',
+                    border: const OutlineInputBorder(),
+                    suffixIcon: IconButton(
+                      icon: const Icon(Icons.clear),
+                      onPressed: () => contactController.clear(),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  value: targetClass,
+                  decoration: const InputDecoration(
+                    labelText: 'Class',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: classNames
+                      .map((c) => DropdownMenuItem(value: c, child: Text(c)))
+                      .toList(),
+                  onChanged: (val) {
+                    if (val != null) {
+                      setModalState(() => targetClass = val);
+                    }
+                  },
+                ),
+              ],
+            ),
           ),
           actions: [
             TextButton(
@@ -517,10 +1050,15 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
             FilledButton(
               onPressed: () async {
                 final name = nameController.text.trim();
+                final father = fatherController.text.trim();
                 final roll = rollController.text.trim();
+                final contact = contactController.text.trim();
+
                 if (name.isEmpty) return;
 
+                final finalFather = father.isEmpty ? '-' : father;
                 final finalRoll = roll.isEmpty ? '-' : roll;
+                final finalContact = contact.isEmpty ? 'Not Provided' : contact;
 
                 setState(() {
                   _selectedClass = targetClass;
@@ -531,8 +1069,10 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
                       _students[idx] = StudentRecord(
                         id: existingStudent.id,
                         name: name,
+                        fatherName: finalFather,
                         rollNo: finalRoll,
                         className: targetClass,
+                        parentContact: finalContact,
                       );
                     }
                     for (int i = 0; i < _records.length; i++) {
@@ -541,6 +1081,7 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
                           id: _records[i].id,
                           studentId: existingStudent.id,
                           studentName: name,
+                          fatherName: finalFather,
                           rollNo: finalRoll,
                           className: targetClass,
                           status: _records[i].status,
@@ -554,8 +1095,10 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
                       StudentRecord(
                         id: DateTime.now().microsecondsSinceEpoch.toString(),
                         name: name,
+                        fatherName: finalFather,
                         rollNo: finalRoll,
                         className: targetClass,
+                        parentContact: finalContact,
                       ),
                     );
                   }
@@ -601,6 +1144,121 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
     }
   }
 
+  void _showPrincipalSettingsDialog() {
+    final nameCtrl = TextEditingController(text: widget.principalName);
+    final userCtrl = TextEditingController(text: widget.principalUsername);
+    final passCtrl = TextEditingController();
+
+    showDialog(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Principal Login Settings'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: nameCtrl,
+                decoration: InputDecoration(
+                  labelText: 'Principal Name',
+                  border: const OutlineInputBorder(),
+                  suffixIcon: IconButton(
+                    icon: const Icon(Icons.clear),
+                    onPressed: () => nameCtrl.clear(),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: userCtrl,
+                decoration: InputDecoration(
+                  labelText: 'Principal Username',
+                  border: const OutlineInputBorder(),
+                  suffixIcon: IconButton(
+                    icon: const Icon(Icons.clear),
+                    onPressed: () => userCtrl.clear(),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: passCtrl,
+                   decoration: InputDecoration(
+                  labelText: 'Principal Username',
+                  border: const OutlineInputBorder(),
+                  suffixIcon: IconButton(
+                    icon: const Icon(Icons.clear),
+                    onPressed: () => userCtrl.clear(),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: passCtrl,
+                obscureText: true,
+                decoration: InputDecoration(
+                  labelText: 'New Password / PIN',
+                  border: const OutlineInputBorder(),
+                  suffixIcon: IconButton(
+                    icon: const Icon(Icons.clear),
+                    onPressed: () => passCtrl.clear(),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              final n = nameCtrl.text.trim();
+              final u = userCtrl.text.trim();
+              final p = passCtrl.text.trim();
+              if (n.isNotEmpty && u.isNotEmpty && p.length >= 4) {
+                final prefs = await SharedPreferences.getInstance();
+                await prefs.setString('gbhss_principal_name', n);
+                await prefs.setString('gbhss_principal_username', u);
+                await prefs.setString('gbhss_principal_password', p);
+                widget.onCredentialsUpdated(n, u, p);
+                if (dialogContext.mounted) Navigator.pop(dialogContext);
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Principal login credentials updated.'),
+                    ),
+                  );
+                }
+              }
+            },
+            child: const Text('Update Login'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _openIndividualStudentSheetAndReceipt(StudentRecord student) {
+    final classInfo = _getClassInfo(student.className);
+    final teacherName = classInfo?.teacherName ?? 'Not Assigned';
+
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => StudentIndividualSheetScreen(
+          student: student,
+          teacherName: teacherName,
+          principalName: widget.principalName,
+          allRecords: _records,
+          initialMonth: _selectedReportMonth,
+          initialYear: _selectedReportYear,
+        ),
+      ),
+    );
+  }
+
   void _showEditLogDialog(AttendanceLogEntry rec) {
     AttendanceStatus selectedStatus = rec.status;
 
@@ -625,7 +1283,7 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
                     onSelected: (_) => setModalState(
                       () => selectedStatus = AttendanceStatus.present,
                     ),
-           ),
+                  ),
                   ChoiceChip(
                     label: const Text('Absent'),
                     selected: selectedStatus == AttendanceStatus.absent,
@@ -661,6 +1319,7 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
                       id: rec.id,
                       studentId: rec.studentId,
                       studentName: rec.studentName,
+                      fatherName: rec.fatherName,
                       rollNo: rec.rollNo,
                       className: rec.className,
                       status: selectedStatus,
@@ -725,27 +1384,9 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
     }
   }
 
-  Widget _buildSchoolLogo({double size = 74}) {
-    return ClipOval(
-      child: Image.asset(
-        'assets/images/school_logo_logo.png',
-        width: size,
-        height: size,
-        fit: BoxFit.cover,
-        errorBuilder: (_, __, ___) => CircleAvatar(
-          radius: size / 2,
-          backgroundColor: const Color(0xFF0B532C),
-          child: Icon(
-            Icons.school,
-            color: Colors.amber.shade400,
-            size: size * 0.52,
-          ),
-        ),
-      ),
-    );
-  }
-
   Widget _buildSchoolHeaderBanner() {
+    final currentClassInfo = _getClassInfo(_selectedClass);
+
     return Card(
       elevation: 2,
       color: const Color(0xFF0B532C),
@@ -755,55 +1396,108 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
       ),
       child: Padding(
         padding: const EdgeInsets.all(14),
-        child: Row(
+        child: Column(
           children: [
-            Container(
-              padding: const EdgeInsets.all(2),
-              decoration: const BoxDecoration(
-                color: Color(0xFFD4AF37),
-                shape: BoxShape.circle,
-              ),
-              child: _buildSchoolLogo(size: 74),
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(2),
+                  decoration: const BoxDecoration(
+                    color: Color(0xFFD4AF37),
+                    shape: BoxShape.circle,
+                  ),
+                  child: buildSchoolLogo(size: 72),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'GBHSS Ahmed Khan Baloch',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 17,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      const Text(
+                        'District Thatta • Sindh',
+                        style: TextStyle(
+                          color: Color(0xFFFDE047),
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        'Authorized by Principal: ${widget.principalName}',
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 11,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(width: 14),
-            const Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+            if (currentClassInfo != null) ...[
+              const Divider(color: Colors.white24, height: 18),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
-                    'GBHSS Ahmed Khan Baloch',
-                    style: TextStyle(
+                    'Class: ${currentClassInfo.className}',
+                    style: const TextStyle(
                       color: Colors.white,
-                      fontSize: 17,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  SizedBox(height: 4),
-                  Text(
-                    'District Thatta • Sindh',
-                    style: TextStyle(
-                      color: Color(0xFFFDE047),
-                      fontSize: 13,
                       fontWeight: FontWeight.w600,
+                      fontSize: 13,
                     ),
                   ),
-                  SizedBox(height: 2),
                   Text(
-                    'Knowledge • Discipline • Success',
-                    style: TextStyle(
-                      color: Colors.white70,
-                      fontSize: 11,
+                    'Class Teacher: ${currentClassInfo.teacherName}',
+                    style: const TextStyle(
+                      color: Color(0xFFFDE047),
+                      fontWeight: FontWeight.w600,
+                      fontSize: 13,
                     ),
                   ),
                 ],
               ),
-            ),
+            ],
           ],
         ),
       ),
     );
   }
 
+  Widget _buildClassSelectorDropdown() {
+    final classNames = _classes.map((c) => c.className).toList();
+    if (classNames.isEmpty) {
+      return const Text(
+        'No classes yet. Tap + Add Class to create a class and assign a Class Teacher.',
+      );
+    }
+    return DropdownButtonFormField<String>(
+      value: classNames.contains(_selectedClass)
+          ? _selectedClass
+          : classNames.first,
+      decoration: const InputDecoration(
+        labelText: 'Select Class',
+        border: OutlineInputBorder(),
+      ),
+      items: classNames
+          .map((c) => DropdownMenuItem(value: c, child: Text(c)))
+          .toList(),
+      onChanged: (val) => setState(() => _selectedClass = val),
+    );
+  }
+
+  // ==========================================================================
+  // TAB 0: DAILY ATTENDANCE SHEET
+  // ==========================================================================
   Widget _buildAttendanceSheetTab() {
     final dateKey = _toDateKey(_selectedDate);
     final classStudents = _selectedClass == null
@@ -841,7 +1535,7 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
                       children: [
                         const Icon(Icons.calendar_today, color: Colors.blue),
                         const SizedBox(width: 8),
-                        Text('Sheet Date: ${_formatDateOnly(_selectedDate)}'),
+                        Text('Date: ${_formatDateOnly(_selectedDate)}'),
                       ],
                     ),
                     TextButton(
@@ -851,22 +1545,7 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
                   ],
                 ),
                 const SizedBox(height: 8),
-                if (_classes.isNotEmpty)
-                  DropdownButtonFormField<String>(
-                    value: _selectedClass,
-                    decoration: const InputDecoration(
-                      labelText: 'Select Class',
-                      border: OutlineInputBorder(),
-                    ),
-                    items: _classes
-                        .map((c) => DropdownMenuItem(value: c, child: Text(c)))
-                        .toList(),
-                    onChanged: (val) => setState(() => _selectedClass = val),
-                  )
-                else
-                  const Text(
-                    'No classes yet. Tap + to add a class or student.',
-                  ),
+                _buildClassSelectorDropdown(),
                 const SizedBox(height: 12),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceAround,
@@ -940,13 +1619,35 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
                     Row(
                       children: [
                         Expanded(
-                          child: Text(
-                            '${student.name} (Roll: ${student.rollNo})',
-                            style: const TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.bold,
-                            ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${student.name} (Roll: ${student.rollNo})',
+                                style: const TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              Text(
+                                'Father: ${student.fatherName} • Contact: ${student.parentContact}',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: Colors.black87,
+                                ),
+                              ),
+                            ],
                           ),
+                        ),
+                        IconButton(
+                          icon: const Icon(
+                            Icons.receipt_long,
+                            size: 21,
+                            color: Color(0xFF0B532C),
+                          ),
+                          tooltip: 'Individual Sheet & Receipt',
+                          onPressed: () =>
+                              _openIndividualStudentSheetAndReceipt(student),
                         ),
                         IconButton(
                           icon: const Icon(
@@ -973,11 +1674,14 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
                       ],
                     ),
                     if (currentRec != null)
-                      Text(
-                        'Marked: ${_formatDateTime(currentRec.recordedAt)}',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: Colors.grey,
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Text(
+                          'Marked: ${_formatDateTime(currentRec.recordedAt)}',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: Colors.grey,
+                          ),
                         ),
                       ),
                     const SizedBox(height: 8),
@@ -1022,29 +1726,89 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
     );
   }
 
+  // ==========================================================================
+  // TAB 1: SEPARATE STUDENT LIST PER CLASS
+  // ==========================================================================
   Widget _buildStudentsTab() {
+    final classInfo = _getClassInfo(_selectedClass);
+    final classStudents = _selectedClass == null
+        ? <StudentRecord>[]
+        : _students.where((s) => s.className == _selectedClass).toList();
+
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        if (_students.isEmpty)
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Class-Wise Student Directory',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 10),
+                _buildClassSelectorDropdown(),
+                if (classInfo != null) ...[
+                  const SizedBox(height: 10),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'Class Teacher: ${classInfo.teacherName}',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF0B532C),
+                        ),
+                      ),
+                      Text('Total: ${classStudents.length}'),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        if (classStudents.isEmpty)
           const Card(
             child: Padding(
               padding: EdgeInsets.all(20),
-              child: Text('No students added yet. Tap + to add a student.'),
+              child: Text(
+                'No students added in this class yet. Tap + Add Student.',
+              ),
             ),
           )
         else
-          ..._students.map(
+          ...classStudents.map(
             (student) => Card(
               child: ListTile(
-                leading: const Icon(Icons.person, color: Colors.blue),
-                title: Text(student.name),
-                subtitle: Text(
-                  'Class: ${student.className} • Roll: ${student.rollNo}',
+                leading: const CircleAvatar(
+                  backgroundColor: Color(0xFFE8F5E9),
+                  child: Icon(Icons.person, color: Color(0xFF0B532C)),
                 ),
+                title: Text(
+                  '${student.name} (Roll: ${student.rollNo})',
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+                subtitle: Text(
+                  'Father: ${student.fatherName}\nParent Contact: ${student.parentContact}',
+                ),
+                isThreeLine: true,
+                onTap: () => _openIndividualStudentSheetAndReceipt(student),
                 trailing: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    IconButton(
+                      icon: const Icon(
+                        Icons.receipt_long,
+                        color: Color(0xFF0B532C),
+                      ),
+                      tooltip: 'Sheet & Receipt',
+                      onPressed: () =>
+                          _openIndividualStudentSheetAndReceipt(student),
+                    ),
                     IconButton(
                       icon: const Icon(Icons.edit, color: Colors.blue),
                       tooltip: 'Edit Student',
@@ -1066,6 +1830,225 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
     );
   }
 
+  // ==========================================================================
+  // TAB 2: MONTHLY RESULT PER CLASS & STUDENT
+  // ==========================================================================
+  Widget _buildMonthlyResultTab() {
+    final classInfo = _getClassInfo(_selectedClass);
+    final classStudents = _selectedClass == null
+        ? <StudentRecord>[]
+        : _students.where((s) => s.className == _selectedClass).toList();
+
+    final monthPrefix =
+        '${_selectedReportYear.toString().padLeft(4, '0')}-${_selectedReportMonth.toString().padLeft(2, '0')}-';
+
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Monthly Class Attendance Result',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 10),
+                _buildClassSelectorDropdown(),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: DropdownButtonFormField<int>(
+                        value: _selectedReportMonth,
+                        decoration: const InputDecoration(
+                          labelText: 'Month',
+                          border: OutlineInputBorder(),
+                        ),
+                        items: List.generate(
+                          12,
+                          (i) => DropdownMenuItem(
+                            value: i + 1,
+                            child: Text(_monthName(i + 1)),
+                          ),
+                        ),
+                        onChanged: (val) {
+                          if (val != null) {
+                            setState(() => _selectedReportMonth = val);
+                          }
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: DropdownButtonFormField<int>(
+                        value: _selectedReportYear,
+                        decoration: const InputDecoration(
+                          labelText: 'Year',
+                          border: OutlineInputBorder(),
+                        ),
+                        items: List.generate(
+                          8,
+                          (i) => 2024 + i,
+                        )
+                            .map(
+                              (yr) => DropdownMenuItem(
+                                value: yr,
+                                child: Text('$yr'),
+                              ),
+                            )
+                            .toList(),
+                        onChanged: (val) {
+                          if (val != null) {
+                            setState(() => _selectedReportYear = val);
+                          }
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+                if (classInfo != null) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    'Class Teacher: ${classInfo.teacherName}',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF0B532C),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        if (classStudents.isEmpty)
+          const Card(
+            child: Padding(
+              padding: EdgeInsets.all(20),
+              child: Text('No students in this class for monthly result.'),
+            ),
+          )
+        else
+          ...classStudents.map((student) {
+            final monthRecs = _records
+                .where(
+                  (r) =>
+                      r.studentId == student.id &&
+                      r.dateKey.startsWith(monthPrefix),
+                )
+                .toList();
+
+            final pCount = monthRecs
+                .where((r) => r.status == AttendanceStatus.present)
+                .length;
+            final aCount = monthRecs
+                .where((r) => r.status == AttendanceStatus.absent)
+                .length;
+            final lCount = monthRecs
+                .where((r) => r.status == AttendanceStatus.leave)
+                .length;
+            final totalDays = monthRecs.length;
+            final percentage =
+                totalDays > 0 ? (pCount / totalDays) * 100.0 : 0.0;
+
+            return Card(
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '${student.name} (Roll: ${student.rollNo})',
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: percentage >= 75
+                                ? Colors.green.shade100
+                                : Colors.orange.shade100,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Text(
+                            '${percentage.toStringAsFixed(1)}%',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              color: percentage >= 75
+                                  ? Colors.green.shade900
+                                  : Colors.orange.shade900,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    Text(
+                      'Father: ${student.fatherName} • Parent: ${student.parentContact}',
+                      style: const TextStyle(fontSize: 12, color: Colors.black54),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text('Total Days: $totalDays'),
+                        Text(
+                          'Present: $pCount',
+                          style: const TextStyle(
+                            color: Colors.green,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        Text(
+                          'Absent: $aCount',
+                          style: const TextStyle(
+                            color: Colors.red,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        Text(
+                          'Leave: $lCount',
+                          style: const TextStyle(
+                            color: Colors.orange,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: OutlinedButton.icon(
+                        onPressed: () =>
+                            _openIndividualStudentSheetAndReceipt(student),
+                        icon: const Icon(Icons.receipt_long, size: 18),
+                        label: const Text('View Sheet & Receipt'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }),
+      ],
+    );
+  }
+
+  // ==========================================================================
+  // TAB 3: CLASSES & CLASS TEACHERS
+  // ==========================================================================
   Widget _buildClassesTab() {
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -1074,38 +2057,44 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
           const Card(
             child: Padding(
               padding: EdgeInsets.all(20),
-              child: Text('No classes added yet. Tap + to add a class.'),
+              child: Text(
+                'No classes added yet. Tap + Add Class to add a class and its Class Teacher.',
+              ),
             ),
           )
         else
           ..._classes.map(
-            (cls) => Card(
+            (clsInfo) => Card(
               child: ListTile(
                 leading: const Icon(Icons.class_, color: Colors.teal),
-                title: Text(cls),
-                subtitle: Text(
-                  'Students: ${_students.where((s) => s.className == cls).length}',
+                title: Text(
+                  clsInfo.className,
+                  style: const TextStyle(fontWeight: FontWeight.bold),
                 ),
+                subtitle: Text(
+                  'Class Teacher: ${clsInfo.teacherName}\nStudents: ${_students.where((s) => s.className == clsInfo.className).length}',
+                ),
+                isThreeLine: true,
                 trailing: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     IconButton(
                       icon: const Icon(Icons.edit, color: Colors.blue),
-                      tooltip: 'Rename Class',
+                      tooltip: 'Edit Class & Teacher',
                       onPressed: () =>
-                          _showAddOrEditClassDialog(existingClass: cls),
+                          _showAddOrEditClassDialog(existingClass: clsInfo),
                     ),
                     IconButton(
                       icon: const Icon(Icons.delete_outline, color: Colors.red),
                       tooltip: 'Delete Class',
-                      onPressed: () => _deleteClass(cls),
+                      onPressed: () => _deleteClass(clsInfo),
                     ),
                   ],
                 ),
                 onTap: () {
                   setState(() {
-                    _selectedClass = cls;
-                    _selectedIndex = 0;
+                    _selectedClass = clsInfo.className;
+                    _selectedIndex = 1;
                   });
                 },
               ),
@@ -1115,6 +2104,9 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
     );
   }
 
+  // ==========================================================================
+  // TAB 4: ATTENDANCE LOG
+  // ==========================================================================
   Widget _buildHistoryTab() {
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -1153,7 +2145,7 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
                 leading: Icon(Icons.schedule, color: color),
                 title: Text('${rec.studentName} — $label'),
                 subtitle: Text(
-                  '${rec.className} (Roll: ${rec.rollNo})\n${_formatDateTime(rec.recordedAt)}',
+                  '${rec.className} • Roll: ${rec.rollNo} • Father: ${rec.fatherName}\n${_formatDateTime(rec.recordedAt)}',
                 ),
                 isThreeLine: true,
                 trailing: Row(
@@ -1189,19 +2181,30 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
     final pages = [
       _buildAttendanceSheetTab(),
       _buildStudentsTab(),
+      _buildMonthlyResultTab(),
       _buildClassesTab(),
       _buildHistoryTab(),
     ];
 
     final titles = [
       'GBHSS Ahmed Khan Baloch',
-      'Students List',
-      'Classes',
+      'Class Student Lists',
+      'Monthly Class Result',
+      'Classes & Teachers',
       'Attendance Date & Time Log',
     ];
 
     return Scaffold(
-      appBar: AppBar(title: Text(titles[_selectedIndex])),
+      appBar: AppBar(
+        title: Text(titles[_selectedIndex]),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.lock, color: Color(0xFF0B532C)),
+            tooltip: 'Lock Session (Principal Only)',
+            onPressed: widget.onLockSession,
+          ),
+        ],
+      ),
       drawer: Drawer(
         child: ListView(
           children: [
@@ -1211,26 +2214,29 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
-                  _buildSchoolLogo(size: 56),
+                  buildSchoolLogo(size: 54),
                   const SizedBox(height: 8),
                   const Text(
                     'GBHSS Ahmed Khan Baloch',
                     style: TextStyle(
                       color: Colors.white,
-                      fontSize: 16,
+                      fontSize: 15,
                       fontWeight: FontWeight.bold,
                     ),
                   ),
-                  const Text(
-                    'District Thatta • Sindh',
-                    style: TextStyle(color: Color(0xFFFDE047), fontSize: 12),
+                  Text(
+                    'Principal: ${widget.principalName}',
+                    style: const TextStyle(
+                      color: Color(0xFFFDE047),
+                      fontSize: 12,
+                    ),
                   ),
                 ],
               ),
             ),
             ListTile(
               leading: const Icon(Icons.fact_check, color: Colors.blue),
-              title: const Text('Attendance Sheet'),
+              title: const Text('Daily Attendance Sheet'),
               selected: _selectedIndex == 0,
               onTap: () {
                 setState(() => _selectedIndex = 0);
@@ -1239,7 +2245,7 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
             ),
             ListTile(
               leading: const Icon(Icons.people, color: Colors.green),
-              title: const Text('Students'),
+              title: const Text('Students (Class-Wise)'),
               selected: _selectedIndex == 1,
               onTap: () {
                 setState(() => _selectedIndex = 1);
@@ -1247,8 +2253,8 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
               },
             ),
             ListTile(
-              leading: const Icon(Icons.class_, color: Colors.teal),
-              title: const Text('Classes'),
+              leading: const Icon(Icons.assessment, color: Colors.purple),
+              title: const Text('Monthly Class Result'),
               selected: _selectedIndex == 2,
               onTap: () {
                 setState(() => _selectedIndex = 2);
@@ -1256,12 +2262,50 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
               },
             ),
             ListTile(
-              leading: const Icon(Icons.schedule, color: Colors.amber),
-              title: const Text('Attendance Log'),
+              leading: const Icon(Icons.class_, color: Colors.teal),
+              title: const Text('Classes & Teachers'),
               selected: _selectedIndex == 3,
               onTap: () {
                 setState(() => _selectedIndex = 3);
                 Navigator.pop(context);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.class_, color: Colors.teal),
+              title: const Text('Classes & Teachers'),
+              selected: _selectedIndex == 3,
+              onTap: () {
+                setState(() => _selectedIndex = 3);
+                Navigator.pop(context);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.schedule, color: Colors.amber),
+              title: const Text('Attendance Log'),
+              selected: _selectedIndex == 4,
+              onTap: () {
+                setState(() => _selectedIndex = 4);
+                Navigator.pop(context);
+              },
+            ),
+            const Divider(),
+            ListTile(
+              leading: const Icon(
+                Icons.admin_panel_settings,
+                color: Color(0xFF0B532C),
+              ),
+              title: const Text('Principal Login Settings'),
+              onTap: () {
+                Navigator.pop(context);
+                _showPrincipalSettingsDialog();
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.lock_outline, color: Colors.red),
+              title: const Text('Lock App (Principal Only)'),
+              onTap: () {
+                Navigator.pop(context);
+                widget.onLockSession();
               },
             ),
           ],
@@ -1269,7 +2313,7 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
       ),
       body: pages[_selectedIndex],
       bottomNavigationBar: NavigationBar(
-        selectedIndex: _selectedIndex,
+        selectedIndex: _selectedIndex > 3 ? 0 : _selectedIndex,
         onDestinationSelected: (index) => setState(() => _selectedIndex = index),
         destinations: const [
           NavigationDestination(
@@ -1281,25 +2325,344 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
             label: 'Students',
           ),
           NavigationDestination(
-            icon: Icon(Icons.class_, color: Colors.teal),
-            label: 'Classes',
+            icon: Icon(Icons.assessment, color: Colors.purple),
+            label: 'Result',
           ),
           NavigationDestination(
-            icon: Icon(Icons.schedule, color: Colors.amber),
-            label: 'Log',
+            icon: Icon(Icons.class_, color: Colors.teal),
+            label: 'Classes',
           ),
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () {
-          if (_selectedIndex == 2) {
+          if (_selectedIndex == 3) {
             _showAddOrEditClassDialog();
           } else {
             _showAddOrEditStudentDialog();
           }
         },
         icon: const Icon(Icons.add),
-        label: Text(_selectedIndex == 2 ? 'Add Class' : 'Add Student'),
+        label: Text(_selectedIndex == 3 ? 'Add Class' : 'Add Student'),
+      ),
+    );
+  }
+}
+
+// ============================================================================
+// INDIVIDUAL STUDENT ATTENDANCE SHEET & OFFICIAL RECEIPT / INVOICE SCREEN
+// ============================================================================
+class StudentIndividualSheetScreen extends StatefulWidget {
+  final StudentRecord student;
+  final String teacherName;
+  final String principalName;
+  final List<AttendanceLogEntry> allRecords;
+  final int initialMonth;
+  final int initialYear;
+
+  const StudentIndividualSheetScreen({
+    super.key,
+    required this.student,
+    required this.teacherName,
+    required this.principalName,
+    required this.allRecords,
+    required this.initialMonth,
+    required this.initialYear,
+  });
+
+  @override
+  State<StudentIndividualSheetScreen> createState() =>
+      _StudentIndividualSheetScreenState();
+}
+
+class _StudentIndividualSheetScreenState
+    extends State<StudentIndividualSheetScreen> {
+  late int _month;
+  late int _year;
+
+  @override
+  void initState() {
+    super.initState();
+    _month = widget.initialMonth;
+    _year = widget.initialYear;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final monthPrefix =
+        '${_year.toString().padLeft(4, '0')}-${_month.toString().padLeft(2, '0')}-';
+
+    final studentRecords = widget.allRecords
+        .where(
+          (r) =>
+              r.studentId == widget.student.id &&
+              r.dateKey.startsWith(monthPrefix),
+        )
+        .toList()
+      ..sort((a, b) => a.dateKey.compareTo(b.dateKey));
+
+    final pCount = studentRecords
+        .where((r) => r.status == AttendanceStatus.present)
+        .length;
+    final aCount = studentRecords
+        .where((r) => r.status == AttendanceStatus.absent)
+        .length;
+    final lCount = studentRecords
+        .where((r) => r.status == AttendanceStatus.leave)
+        .length;
+    final total = studentRecords.length;
+    final pct = total > 0 ? (pCount / total) * 100.0 : 0.0;
+
+    final receiptNo =
+        'AKB-${_year}${_month.toString().padLeft(2, '0')}-${widget.student.rollNo}';
+    final issuedAt = _formatDateTime(DateTime.now());
+
+    final receiptSummaryText = '''
+========================================
+   GBHSS AHMED KHAN BALOCH
+   District Thatta • Sindh
+   OFFICIAL ATTENDANCE RECEIPT / INVOICE
+========================================
+Receipt No : $receiptNo
+Issued At  : $issuedAt
+Month/Year : ${_monthName(_month)} $_year
+----------------------------------------
+Student Name   : ${widget.student.name}
+Father Name    : ${widget.student.fatherName}
+Roll Number    : ${widget.student.rollNo}
+Class          : ${widget.student.className}
+Class Teacher  : ${widget.teacherName}
+Parent Contact : ${widget.student.parentContact}
+----------------------------------------
+Working Days   : $total
+Present Days   : $pCount
+Absent Days    : $aCount
+Leave Days     : $lCount
+Attendance %   : ${pct.toStringAsFixed(1)}%
+----------------------------------------
+Authorized By  : Principal ${widget.principalName}
+========================================
+''';
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text('${widget.student.name} • Sheet & Receipt'),
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          // Month & Year Selector
+          Row(
+            children: [
+              Expanded(
+                child: DropdownButtonFormField<int>(
+                  value: _month,
+                  decoration: const InputDecoration(
+                    labelText: 'Month',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: List.generate(
+                    12,
+                    (i) => DropdownMenuItem(
+                      value: i + 1,
+                      child: Text(_monthName(i + 1)),
+                    ),
+                  ),
+                  onChanged: (val) {
+                    if (val != null) setState(() => _month = val);
+                  },
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: DropdownButtonFormField<int>(
+                  value: _year,
+                  decoration: const InputDecoration(
+                    labelText: 'Year',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: List.generate(8, (i) => 2024 + i)
+                      .map(
+                        (yr) => DropdownMenuItem(value: yr, child: Text('$yr')),
+                      )
+                      .toList(),
+                  onChanged: (val) {
+                    if (val != null) setState(() => _year = val);
+                  },
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+
+          // OFFICIAL RECEIPT / INVOICE CARD
+          Card(
+            elevation: 3,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+              side: const BorderSide(color: Color(0xFF0B532C), width: 1.5),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      buildSchoolLogo(size: 56),
+                      const SizedBox(width: 12),
+                      const Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'GBHSS Ahmed Khan Baloch',
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                                color: Color(0xFF0B532C),
+                              ),
+                            ),
+                            Text(
+                              'District Thatta • Sindh',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            Text(
+                              'ATTENDANCE RECEIPT / INVOICE',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.deepOrange,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const Divider(height: 20),
+                  _receiptRow('Receipt No:', receiptNo),
+                  _receiptRow('Issued Date & Time:', issuedAt),
+                  _receiptRow('Report Period:', '${_monthName(_month)} $_year'),
+                  const Divider(height: 18),
+                  _receiptRow('Student Name:', widget.student.name),
+                  _receiptRow('Father Name:', widget.student.fatherName),
+                  _receiptRow('Roll Number:', widget.student.rollNo),
+                  _receiptRow('Class:', widget.student.className),
+                  _receiptRow('Class Teacher:', widget.teacherName),
+                  _receiptRow('Parent Contact:', widget.student.parentContact),
+                  const Divider(height: 18),
+                  _receiptRow('Total Marked Days:', '$total'),
+                  _receiptRow('Present:', '$pCount', valueColor: Colors.green),
+                  _receiptRow('Absent:', '$aCount', valueColor: Colors.red),
+                  _receiptRow('Leave:', '$lCount', valueColor: Colors.orange),
+                  _receiptRow(
+                    'Attendance Percentage:',
+                    '${pct.toStringAsFixed(1)}%',
+                    valueColor: const Color(0xFF0B532C),
+                  ),
+                  const Divider(height: 18),
+                  _receiptRow(
+                    'Verified By:',
+                    'Principal ${widget.principalName}',
+                  ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFF0B532C),
+                      ),
+                      onPressed: () async {
+                        await Clipboard.setData(
+                          ClipboardData(text: receiptSummaryText),
+                        );
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                'Attendance Receipt copied! Ready to send to parent.',
+                              ),
+                            ),
+                          );
+                        }
+                      },
+                      icon: const Icon(Icons.copy),
+                      label: const Text('Copy Official Receipt / Invoice'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+          const SizedBox(height: 16),
+          const Text(
+            'Individual Date-by-Date Attendance Sheet',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 8),
+          if (studentRecords.isEmpty)
+            const Card(
+              child: Padding(
+                padding: EdgeInsets.all(16),
+                child: Text('No attendance records for this month.'),
+              ),
+            )
+          else
+            ...studentRecords.map((rec) {
+              final (label, color) = switch (rec.status) {
+                AttendanceStatus.present => ('Present', Colors.green),
+                AttendanceStatus.absent => ('Absent', Colors.red),
+                AttendanceStatus.leave => ('Leave', Colors.orange),
+              };
+              return Card(
+                child: ListTile(
+                  leading: Icon(Icons.event_available, color: color),
+                  title: Text('Date: ${rec.dateKey}'),
+                  subtitle: Text('Saved: ${_formatDateTime(rec.recordedAt)}'),
+                  trailing: Text(
+                    label,
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      color: color,
+                    ),
+                  ),
+                ),
+              );
+            }),
+        ],
+      ),
+    );
+  }
+
+  Widget _receiptRow(String label, String value, {Color? valueColor}) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 145,
+            child: Text(
+              label,
+              style: const TextStyle(color: Colors.black54, fontSize: 13),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              style: TextStyle(
+                fontWeight: FontWeight.bold,
+                fontSize: 13,
+                color: valueColor ?? Colors.black87,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
