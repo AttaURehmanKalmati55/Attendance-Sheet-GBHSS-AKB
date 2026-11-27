@@ -273,17 +273,70 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
     await _saveData();
   }
 
-  void _showAddClassDialog() {
-    final controller = TextEditingController();
+  Future<void> _clearSingleStudentAttendance(StudentRecord student) async {
+    final dateKey = _toDateKey(_selectedDate);
+    setState(() {
+      _records.removeWhere(
+        (r) => r.studentId == student.id && r.dateKey == dateKey,
+      );
+    });
+    await _saveData();
+  }
+
+  Future<void> _clearEntireClassSheet() async {
+    if (_selectedClass == null) return;
+    final dateKey = _toDateKey(_selectedDate);
+
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Clear Sheet Attendance?'),
+        content: Text(
+          'Erase all attendance marks for $_selectedClass on ${_formatDateOnly(_selectedDate)}?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Erase'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm == true) {
+      setState(() {
+        _records.removeWhere(
+          (r) => r.className == _selectedClass && r.dateKey == dateKey,
+        );
+      });
+      await _saveData();
+    }
+  }
+
+  void _showAddOrEditClassDialog({String? existingClass}) {
+    final controller = TextEditingController(text: existingClass ?? '');
+    final isEditing = existingClass != null;
+
     showDialog(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Add Class / Section'),
+        title: Text(isEditing ? 'Edit Class Name' : 'Add Class / Section'),
         content: TextField(
           controller: controller,
-          decoration: const InputDecoration(
+          autofocus: true,
+          decoration: InputDecoration(
             labelText: 'Class Name (e.g. Class 9-A)',
-            border: OutlineInputBorder(),
+            border: const OutlineInputBorder(),
+            suffixIcon: IconButton(
+              icon: const Icon(Icons.clear),
+              tooltip: 'Erase text',
+              onPressed: () => controller.clear(),
+            ),
           ),
         ),
         actions: [
@@ -293,26 +346,96 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
           ),
           FilledButton(
             onPressed: () async {
-              final name = controller.text.trim();
-              if (name.isNotEmpty) {
-                setState(() {
-                  if (!_classes.contains(name)) {
-                    _classes.add(name);
+              final newName = controller.text.trim();
+              if (newName.isEmpty) return;
+
+              setState(() {
+                if (isEditing) {
+                  final idx = _classes.indexOf(existingClass);
+                  if (idx != -1) {
+                    _classes[idx] = newName;
                   }
-                  _selectedClass = name;
-                });
-                await _saveData();
-                if (dialogContext.mounted) Navigator.pop(dialogContext);
-              }
+                  if (_selectedClass == existingClass) {
+                    _selectedClass = newName;
+                  }
+                  for (int i = 0; i < _students.length; i++) {
+                    if (_students[i].className == existingClass) {
+                      _students[i] = StudentRecord(
+                        id: _students[i].id,
+                        name: _students[i].name,
+                        rollNo: _students[i].rollNo,
+                        className: newName,
+                      );
+                    }
+                  }
+                  for (int i = 0; i < _records.length; i++) {
+                    if (_records[i].className == existingClass) {
+                      _records[i] = AttendanceLogEntry(
+                        id: _records[i].id,
+                        studentId: _records[i].studentId,
+                        studentName: _records[i].studentName,
+                        rollNo: _records[i].rollNo,
+                        className: newName,
+                        status: _records[i].status,
+                        dateKey: _records[i].dateKey,
+                        recordedAt: _records[i].recordedAt,
+                      );
+                    }
+                  }
+                } else {
+                  if (!_classes.contains(newName)) {
+                    _classes.add(newName);
+                  }
+                  _selectedClass = newName;
+                }
+              });
+
+              await _saveData();
+              if (dialogContext.mounted) Navigator.pop(dialogContext);
             },
-            child: const Text('Add'),
+            child: Text(isEditing ? 'Update' : 'Add'),
           ),
         ],
       ),
     );
   }
 
-  void _showAddStudentDialog() {
+  Future<void> _deleteClass(String className) async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Delete Class?'),
+        content: Text(
+          'Delete "$className" and all its students from the list?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm == true) {
+      setState(() {
+        _classes.remove(className);
+        _students.removeWhere((s) => s.className == className);
+        _records.removeWhere((r) => r.className == className);
+        if (_selectedClass == className) {
+          _selectedClass = _classes.isNotEmpty ? _classes.first : null;
+        }
+      });
+      await _saveData();
+    }
+  }
+
+  void _showAddOrEditStudentDialog({StudentRecord? existingStudent}) {
     if (_classes.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Please add a class first.')),
@@ -320,31 +443,52 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
       return;
     }
 
-    final nameController = TextEditingController();
-    final rollController = TextEditingController();
-    String targetClass = _selectedClass ?? _classes.first;
+    final isEditing = existingStudent != null;
+    final nameController =
+        TextEditingController(text: existingStudent?.name ?? '');
+    final rollController = TextEditingController(
+      text: (existingStudent != null && existingStudent.rollNo != '-')
+          ? existingStudent.rollNo
+          : '',
+    );
+    String targetClass = existingStudent?.className ??
+        (_selectedClass ?? _classes.first);
+    if (!_classes.contains(targetClass)) {
+      targetClass = _classes.first;
+    }
 
     showDialog(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setModalState) => AlertDialog(
-          title: const Text('Add Student'),
+          title: Text(isEditing ? 'Edit Student' : 'Add Student'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               TextField(
                 controller: nameController,
-                decoration: const InputDecoration(
+                autofocus: true,
+                decoration: InputDecoration(
                   labelText: 'Student Name',
-                  border: OutlineInputBorder(),
+                  border: const OutlineInputBorder(),
+                  suffixIcon: IconButton(
+                    icon: const Icon(Icons.clear),
+                    tooltip: 'Erase name',
+                    onPressed: () => nameController.clear(),
+                  ),
                 ),
               ),
               const SizedBox(height: 10),
               TextField(
                 controller: rollController,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'Roll Number',
-                  border: OutlineInputBorder(),
+                  border: const OutlineInputBorder(),
+                  suffixIcon: IconButton(
+                    icon: const Icon(Icons.clear),
+                    tooltip: 'Erase roll number',
+                    onPressed: () => rollController.clear(),
+                  ),
                 ),
               ),
               const SizedBox(height: 10),
@@ -374,28 +518,199 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
               onPressed: () async {
                 final name = nameController.text.trim();
                 final roll = rollController.text.trim();
-                if (name.isNotEmpty) {
-                  setState(() {
-                    _selectedClass = targetClass;
+                if (name.isEmpty) return;
+
+                final finalRoll = roll.isEmpty ? '-' : roll;
+
+                setState(() {
+                  _selectedClass = targetClass;
+                  if (isEditing) {
+                    final idx = _students
+                        .indexWhere((s) => s.id == existingStudent.id);
+                    if (idx != -1) {
+                      _students[idx] = StudentRecord(
+                        id: existingStudent.id,
+                        name: name,
+                        rollNo: finalRoll,
+                        className: targetClass,
+                      );
+                    }
+                    for (int i = 0; i < _records.length; i++) {
+                      if (_records[i].studentId == existingStudent.id) {
+                        _records[i] = AttendanceLogEntry(
+                          id: _records[i].id,
+                          studentId: existingStudent.id,
+                          studentName: name,
+                          rollNo: finalRoll,
+                          className: targetClass,
+                          status: _records[i].status,
+                          dateKey: _records[i].dateKey,
+                          recordedAt: _records[i].recordedAt,
+                        );
+                      }
+                    }
+                  } else {
                     _students.add(
                       StudentRecord(
                         id: DateTime.now().microsecondsSinceEpoch.toString(),
                         name: name,
-                        rollNo: roll.isEmpty ? '-' : roll,
+                        rollNo: finalRoll,
                         className: targetClass,
                       ),
                     );
-                  });
-                  await _saveData();
-                  if (dialogContext.mounted) Navigator.pop(dialogContext);
-                }
+                  }
+                });
+
+                await _saveData();
+                if (dialogContext.mounted) Navigator.pop(dialogContext);
               },
-              child: const Text('Save'),
+              child: Text(isEditing ? 'Update' : 'Save'),
             ),
           ],
         ),
       ),
     );
+  }
+
+  Future<void> _deleteStudent(StudentRecord student) async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Delete Student?'),
+        content: Text('Remove "${student.name}" and their attendance records?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm == true) {
+      setState(() {
+        _students.removeWhere((s) => s.id == student.id);
+        _records.removeWhere((r) => r.studentId == student.id);
+      });
+      await _saveData();
+    }
+  }
+
+  void _showEditLogDialog(AttendanceLogEntry rec) {
+    AttendanceStatus selectedStatus = rec.status;
+
+    showDialog(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setModalState) => AlertDialog(
+          title: Text('Edit Attendance: ${rec.studentName}'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Class: ${rec.className} • Roll: ${rec.rollNo}'),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                children: [
+                  ChoiceChip(
+                    label: const Text('Present'),
+                    selected: selectedStatus == AttendanceStatus.present,
+                    selectedColor: Colors.green.shade100,
+                    onSelected: (_) => setModalState(
+                      () => selectedStatus = AttendanceStatus.present,
+                    ),
+           ),
+                  ChoiceChip(
+                    label: const Text('Absent'),
+                    selected: selectedStatus == AttendanceStatus.absent,
+                    selectedColor: Colors.red.shade100,
+                    onSelected: (_) => setModalState(
+                      () => selectedStatus = AttendanceStatus.absent,
+                    ),
+                  ),
+                  ChoiceChip(
+                    label: const Text('Leave'),
+                    selected: selectedStatus == AttendanceStatus.leave,
+                    selectedColor: Colors.orange.shade100,
+                    onSelected: (_) => setModalState(
+                      () => selectedStatus = AttendanceStatus.leave,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                final now = DateTime.now();
+                setState(() {
+                  final idx = _records.indexWhere((r) => r.id == rec.id);
+                  if (idx != -1) {
+                    _records[idx] = AttendanceLogEntry(
+                      id: rec.id,
+                      studentId: rec.studentId,
+                      studentName: rec.studentName,
+                      rollNo: rec.rollNo,
+                      className: rec.className,
+                      status: selectedStatus,
+                      dateKey: rec.dateKey,
+                      recordedAt: now,
+                    );
+                  }
+                });
+                await _saveData();
+                if (dialogContext.mounted) Navigator.pop(dialogContext);
+              },
+              child: const Text('Update'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _deleteSingleLog(AttendanceLogEntry rec) async {
+    setState(() {
+      _records.removeWhere((r) => r.id == rec.id);
+    });
+    await _saveData();
+  }
+
+  Future<void> _clearAllLogs() async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Clear All Logs?'),
+        content: const Text('Erase all saved attendance history records?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Erase All'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm == true) {
+      setState(() => _records.clear());
+      await _saveData();
+    }
   }
 
   Future<void> _pickDate() async {
@@ -451,10 +766,10 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
               child: _buildSchoolLogo(size: 74),
             ),
             const SizedBox(width: 14),
-            Expanded(
+            const Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
-                children: const [
+                children: [
                   Text(
                     'GBHSS Ahmed Khan Baloch',
                     style: TextStyle(
@@ -505,6 +820,8 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
       if (rec?.status == AttendanceStatus.absent) absentCount++;
       if (rec?.status == AttendanceStatus.leave) leaveCount++;
     }
+
+    final hasAnyMarked = (presentCount + absentCount + leaveCount) > 0;
 
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -577,6 +894,24 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
                     ),
                   ],
                 ),
+                if (hasAnyMarked) ...[
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton.icon(
+                      onPressed: _clearEntireClassSheet,
+                      icon: const Icon(
+                        Icons.backspace_outlined,
+                        color: Colors.red,
+                        size: 18,
+                      ),
+                      label: const Text(
+                        'Clear Sheet',
+                        style: TextStyle(color: Colors.red),
+                      ),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -602,12 +937,40 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      '${student.name} (Roll: ${student.rollNo})',
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                      ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '${student.name} (Roll: ${student.rollNo})',
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(
+                            Icons.edit,
+                            size: 20,
+                            color: Colors.blueGrey,
+                          ),
+                          tooltip: 'Edit Student',
+                          onPressed: () => _showAddOrEditStudentDialog(
+                            existingStudent: student,
+                          ),
+                        ),
+                        if (currentRec != null)
+                          IconButton(
+                            icon: const Icon(
+                              Icons.backspace_outlined,
+                              size: 20,
+                              color: Colors.red,
+                            ),
+                            tooltip: 'Erase Mark',
+                            onPressed: () =>
+                                _clearSingleStudentAttendance(student),
+                          ),
+                      ],
                     ),
                     if (currentRec != null)
                       Text(
@@ -636,7 +999,7 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
                           selectedColor: Colors.red.shade100,
                           onSelected: (_) => _markStudentAttendance(
                             student,
-                             AttendanceStatus.absent,
+                            AttendanceStatus.absent,
                           ),
                         ),
                         ChoiceChip(
@@ -679,14 +1042,22 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
                 subtitle: Text(
                   'Class: ${student.className} • Roll: ${student.rollNo}',
                 ),
-                trailing: IconButton(
-                  icon: const Icon(Icons.delete_outline, color: Colors.red),
-                  onPressed: () async {
-                    setState(() {
-                      _students.removeWhere((s) => s.id == student.id);
-                    });
-                    await _saveData();
-                  },
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      icon: const Icon(Icons.edit, color: Colors.blue),
+                      tooltip: 'Edit Student',
+                      onPressed: () => _showAddOrEditStudentDialog(
+                        existingStudent: student,
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.delete_outline, color: Colors.red),
+                      tooltip: 'Delete Student',
+                      onPressed: () => _deleteStudent(student),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -715,6 +1086,22 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
                 subtitle: Text(
                   'Students: ${_students.where((s) => s.className == cls).length}',
                 ),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      icon: const Icon(Icons.edit, color: Colors.blue),
+                      tooltip: 'Rename Class',
+                      onPressed: () =>
+                          _showAddOrEditClassDialog(existingClass: cls),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.delete_outline, color: Colors.red),
+                      tooltip: 'Delete Class',
+                      onPressed: () => _deleteClass(cls),
+                    ),
+                  ],
+                ),
                 onTap: () {
                   setState(() {
                     _selectedClass = cls;
@@ -732,6 +1119,21 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
+        if (_records.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                onPressed: _clearAllLogs,
+                icon: const Icon(Icons.delete_sweep, color: Colors.red),
+                label: const Text(
+                  'Clear All Logs',
+                  style: TextStyle(color: Colors.red),
+                ),
+              ),
+            ),
+          ),
         if (_records.isEmpty)
           const Card(
             child: Padding(
@@ -754,6 +1156,21 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
                   '${rec.className} (Roll: ${rec.rollNo})\n${_formatDateTime(rec.recordedAt)}',
                 ),
                 isThreeLine: true,
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      icon: const Icon(Icons.edit, color: Colors.blue),
+                      tooltip: 'Edit Log',
+                      onPressed: () => _showEditLogDialog(rec),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.delete_outline, color: Colors.red),
+                      tooltip: 'Erase Log',
+                      onPressed: () => _deleteSingleLog(rec),
+                    ),
+                  ],
+                ),
               ),
             );
           }),
@@ -876,9 +1293,9 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen>
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () {
           if (_selectedIndex == 2) {
-            _showAddClassDialog();
+            _showAddOrEditClassDialog();
           } else {
-            _showAddStudentDialog();
+            _showAddOrEditStudentDialog();
           }
         },
         icon: const Icon(Icons.add),
