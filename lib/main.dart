@@ -32,7 +32,7 @@ class SupabaseConfig {
 }
 
 class SupabaseCloudService {
-  static Future<http.Response> _request({
+  static Future<http.Response> _sendRequest({
     required String method,
     required String pathAndQuery,
     String? body,
@@ -54,7 +54,7 @@ class SupabaseCloudService {
         return await http.delete(normalUri, headers: SupabaseConfig.headers);
       }
     } on SocketException {
-      // DNS fail hone par Cloudflare IP + Host header se try karein
+      // DNS lookup fail hone par Cloudflare IP + Host header se try karein
     }
 
     SocketException? lastSocketError;
@@ -104,7 +104,7 @@ class SupabaseCloudService {
     String? querySuffix,
   }) async {
     final suffix = querySuffix == null ? '' : '?$querySuffix';
-    final res = await _request(
+    final res = await _sendRequest(
       method: 'GET',
       pathAndQuery: '/$table$suffix',
     );
@@ -128,7 +128,7 @@ class SupabaseCloudService {
     String table,
     Map<String, dynamic> data,
   ) async {
-    final res = await _request(
+    final res = await _sendRequest(
       method: 'POST',
       pathAndQuery: '/$table',
       body: jsonEncode(data),
@@ -146,7 +146,7 @@ class SupabaseCloudService {
     String value,
   ) async {
     final encodedVal = Uri.encodeComponent(value);
-    final res = await _request(
+    final res = await _sendRequest(
       method: 'DELETE',
       pathAndQuery: '/$table?$column=eq.$encodedVal',
     );
@@ -158,7 +158,7 @@ class SupabaseCloudService {
   }
 
   static Future<void> deleteAllRows(String table) async {
-    final res = await _request(
+    final res = await _sendRequest(
       method: 'DELETE',
       pathAndQuery: '/$table?id=not.is.null',
     );
@@ -185,7 +185,7 @@ String _formatDateTime(DateTime dt) {
   final h = h12.toString().padLeft(2, '0');
   final min = dt.minute.toString().padLeft(2, '0');
   final period = dt.hour >= 12 ? 'PM' : 'AM';
-  return '$d/$m/$y • $h:$min$period';
+  return '$d/$m/$y $h:$min $period';
 }
 
 String _monthName(int month) {
@@ -206,7 +206,7 @@ String _monthName(int month) {
   return names[(month - 1).clamp(0, 11)];
 }
 
-Widget buildSchoolLogo({double size = 72}) {
+Widget buildSchoolLogo(double size = 72) {
   return ClipOval(
     child: Image.asset(
       'assets/images/school_logo_logo.png',
@@ -279,7 +279,8 @@ class StudentRecord {
         'parent_contact': parentContact,
       };
 
-  factory StudentRecord.fromDbJson(Map<String, dynamic> json) => StudentRecord(
+  factory StudentRecord.fromDbJson(Map<String, dynamic> json) =>
+      StudentRecord(
         id: json['id']?.toString() ?? '',
         name: json['name']?.toString() ?? '',
         fatherName: json['father_name']?.toString() ?? '',
@@ -289,60 +290,74 @@ class StudentRecord {
       );
 }
 
-class AttendanceLogEntry {
+class AttendanceEntry {
   final String id;
   final String studentId;
   final String studentName;
-  final String fatherName;
   final String rollNo;
   final String className;
-  final AttendanceStatus status;
   final String dateKey;
-  final DateTime recordedAt;
+  final AttendanceStatus status;
+  final String markedBy;
+  final String updatedAt;
 
-  AttendanceLogEntry({
+  AttendanceEntry({
     required this.id,
     required this.studentId,
     required this.studentName,
-    required this.fatherName,
     required this.rollNo,
     required this.className,
-    required this.status,
     required this.dateKey,
-    required this.recordedAt,
+    required this.status,
+    required this.markedBy,
+    required this.updatedAt,
   });
 
   Map<String, dynamic> toDbJson() => {
         'id': id,
         'student_id': studentId,
         'student_name': studentName,
-        'father_name': fatherName,
         'roll_no': rollNo,
         'class_name': className,
-        'status': status.name,
         'date_key': dateKey,
-        'recorded_at': recordedAt.toIso8601String(),
+        'status': status.name,
+        'marked_by': markedBy,
+        'updated_at': updatedAt,
       };
 
-  factory AttendanceLogEntry.fromDbJson(Map<String, dynamic> json) {
-    final statusStr = json['status']?.toString() ?? 'present';
-    final parsedStatus = switch (statusStr) {
-      'absent' => AttendanceStatus.absent,
-      'leave' => AttendanceStatus.leave,
-      _ => AttendanceStatus.present,
-    };
-    return AttendanceLogEntry(
+  factory AttendanceEntry.fromDbJson(Map<String, dynamic> json) {
+    final rawStatus = (json['status']?.toString() ?? 'present').toLowerCase();
+    AttendanceStatus parsed = AttendanceStatus.present;
+    if (rawStatus == 'absent') parsed = AttendanceStatus.absent;
+    if (rawStatus == 'leave') parsed = AttendanceStatus.leave;
+
+    return AttendanceEntry(
       id: json['id']?.toString() ?? '',
       studentId: json['student_id']?.toString() ?? '',
       studentName: json['student_name']?.toString() ?? '',
-      fatherName: json['father_name']?.toString() ?? '',
       rollNo: json['roll_no']?.toString() ?? '',
       className: json['class_name']?.toString() ?? '',
-      status: parsedStatus,
       dateKey: json['date_key']?.toString() ?? '',
-      recordedAt:
-          DateTime.tryParse(json['recorded_at']?.toString() ?? '') ??
-              DateTime.now(),
+      status: parsed,
+      markedBy: json['marked_by']?.toString() ?? '',
+      updatedAt: json['updated_at']?.toString() ?? '',
+    );
+  }
+}
+
+class SchoolAttendanceApp extends StatelessWidget {
+  const SchoolAttendanceApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'GBHSS Ahmed Khan Baloch - Live Attendance',
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF0B532C)),
+        useMaterial3: true,
+      ),
+      home: const PrincipalAuthGate(),
     );
   }
 }
@@ -354,64 +369,60 @@ class PrincipalAuthGate extends StatefulWidget {
 }
 
 class _PrincipalAuthGateState extends State<PrincipalAuthGate> {
-  static const String _principalRowId = 'main_principal';
-
-  bool _isLoading = true;
-  bool _isSubmitting = false;
-  bool _isUnlocked = false;
-  bool _obscurePassword = true;
-
-  String? _savedPrincipalName;
-  String? _savedUsername;
-  String? _savedPassword;
+  bool _isChecking = true;
+  bool _hasPrincipal = false;
   String? _errorMessage;
+  Map<String, dynamic>? _principalConfig;
 
   final _nameController = TextEditingController();
-  final _userController = TextEditingController();
-  final _passController = TextEditingController();
-  final _confirmPassController = TextEditingController();
+  final _usernameController = TextEditingController();
+  final _passwordController = TextEditingController();
+  final _confirmPasswordController = TextEditingController();
+  final _loginUserController = TextEditingController();
+  final _loginPassController = TextEditingController();
+  bool _obscureSetupPass = true;
+  bool _obscureLoginPass = true;
+  bool _isSubmitting = false;
 
   @override
   void initState() {
     super.initState();
-    _loadPrincipalFromCloud();
+    _loadPrincipalConfig();
   }
 
   @override
   void dispose() {
     _nameController.dispose();
-    _userController.dispose();
-    _passController.dispose();
-    _confirmPassController.dispose();
+    _usernameController.dispose();
+    _passwordController.dispose();
+    _confirmPasswordController.dispose();
+    _loginUserController.dispose();
+    _loginPassController.dispose();
     super.dispose();
   }
 
-  Future<void> _loadPrincipalFromCloud() async {
+  Future<void> _loadPrincipalConfig() async {
     setState(() {
-      _isLoading = true;
+      _isChecking = true;
       _errorMessage = null;
     });
-
     try {
       final rows = await SupabaseCloudService.fetchRows(
         'principal_config',
-        querySuffix: 'id=eq.$_principalRowId',
+        querySuffix: 'id=eq.main_principal&limit=1',
       );
       if (!mounted) return;
       if (rows.isNotEmpty) {
-        final row = rows.first;
         setState(() {
-          _savedPrincipalName = row['principal_name']?.toString();
-          _savedUsername = row['username']?.toString();
-          _savedPassword = row['password']?.toString();
-          _isLoading = false;
+          _principalConfig = rows.first;
+          _hasPrincipal = true;
+          _isChecking = false;
         });
       } else {
         setState(() {
-          _savedPrincipalName = null;
-          _savedUsername = null;
-          _savedPassword = null;
-          _isLoading = false;
+          _principalConfig = null;
+          _hasPrincipal = false;
+          _isChecking = false;
         });
       }
     } catch (e) {
@@ -419,35 +430,27 @@ class _PrincipalAuthGateState extends State<PrincipalAuthGate> {
       setState(() {
         _errorMessage =
             'Cloud connection error. Check internet & Supabase tables: $e';
-        _isLoading = false;
+        _isChecking = false;
       });
     }
   }
 
-  bool get _hasConfiguredPrincipal =>
-      _savedUsername != null &&
-      _savedUsername!.isNotEmpty &&
-      _savedPassword != null &&
-      _savedPassword!.isNotEmpty;
+  Future<void> _createPrincipalAccount() async {
+    final fullName = _nameController.text.trim();
+    final username = _usernameController.text.trim();
+    final pass = _passwordController.text;
+    final confirm = _confirmPasswordController.text;
 
-  Future<void> _registerPrincipal() async {
-    final pName = _nameController.text.trim();
-    final user = _userController.text.trim();
-    final pass = _passController.text.trim();
-    final confirm = _confirmPassController.text.trim();
-
-    if (pName.isEmpty || user.isEmpty || pass.isEmpty) {
-      setState(() => _errorMessage = 'Please fill all Principal details.');
+    if (fullName.isEmpty || username.isEmpty || pass.isEmpty) {
+      _showSnack('Please fill Principal Full Name, Username/ID, and Password.');
       return;
     }
     if (pass.length < 4) {
-      setState(
-        () => _errorMessage = 'Password/PIN must be at least 4 characters.',
-      );
+      _showSnack('Password / PIN must be at least 4 characters.');
       return;
     }
     if (pass != confirm) {
-      setState(() => _errorMessage = 'Passwords do not match.');
+      _showSnack('Password and Confirm Password do not match.');
       return;
     }
 
@@ -457,278 +460,278 @@ class _PrincipalAuthGateState extends State<PrincipalAuthGate> {
     });
 
     try {
-      await SupabaseCloudService.upsertRow('principal_config', {
-        'id': _principalRowId,
-        'principal_name': pName,
-        'username': user,
+      final payload = {
+        'id': 'main_principal',
+        'full_name': fullName,
+        'username': username,
         'password': pass,
-      });
-
+        'updated_at': _formatDateTime(DateTime.now()),
+      };
+      await SupabaseCloudService.upsertRow('principal_config', payload);
       if (!mounted) return;
       setState(() {
-        _savedPrincipalName = pName;
-        _savedUsername = user;
-        _savedPassword = pass;
+        _principalConfig = payload;
+        _hasPrincipal = true;
         _isSubmitting = false;
-        _isUnlocked = true;
       });
+      _openDashboard(
+        principalName: fullName,
+        principalUsername: username,
+      );
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _errorMessage = 'Failed to save Principal account on cloud: $e';
         _isSubmitting = false;
+        _errorMessage = 'Failed to save Principal account on cloud: $e';
       });
     }
   }
 
-  void _verifyPrincipalLogin() {
-    final user = _userController.text.trim();
-    final pass = _passController.text.trim();
+  void _loginPrincipal() {
+    final config = _principalConfig;
+    if (config == null) {
+      _loadPrincipalConfig();
+      return;
+    }
+    final inputUser = _loginUserController.text.trim().toLowerCase();
+    final inputPass = _loginPassController.text;
+    final savedUser =
+        (config['username']?.toString() ?? '').trim().toLowerCase();
+    final savedPass = config['password']?.toString() ?? '';
+    final savedName = config['full_name']?.toString() ?? 'Principal';
 
-    if (user == _savedUsername && pass == _savedPassword) {
-      setState(() {
-        _errorMessage = null;
-        _isUnlocked = true;
-      });
+    if (inputUser.isEmpty || inputPass.isEmpty) {
+      _showSnack('Enter Principal Username/ID and Password/PIN.');
+      return;
+    }
+    if (inputUser == savedUser && inputPass == savedPass) {
+      _openDashboard(
+        principalName: savedName,
+        principalUsername: config['username']?.toString() ?? inputUser,
+      );
     } else {
-      setState(() {
-        _errorMessage =
-            'Access Denied: Only the Principal can log in and unlock the system.';
-      });
+      _showSnack('Invalid Principal credentials.');
     }
   }
 
-  void _lockSession() {
-    _userController.clear();
-    _passController.clear();
-    setState(() {
-      _isUnlocked = false;
-      _errorMessage = null;
-    });
+  void _openDashboard({
+    required String principalName,
+    required String principalUsername,
+  }) {
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(
+        builder: (_) => AttendanceDashboardScreen(
+          principalName: principalName,
+          principalUsername: principalUsername,
+        ),
+      ),
+    );
+  }
+
+  void _showSnack(String msg) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_isLoading) {
-      return const Scaffold(
-        body: Center(child: CircularProgressIndicator()),
-      );
-    }
-
-    if (_isUnlocked) {
-      return AttendanceHomeScreen(
-        principalId: _principalRowId,
-        principalName: _savedPrincipalName ?? 'Principal',
-        principalUsername: _savedUsername ?? '',
-        onLockSession: _lockSession,
-        onCredentialsUpdated: (newName, newUser, newPass) {
-          setState(() {
-            _savedPrincipalName = newName;
-            _savedUsername = newUser;
-            _savedPassword = newPass;
-          });
-        },
-      );
-    }
-
-    final isSetupMode = !_hasConfiguredPrincipal;
-
     return Scaffold(
-      backgroundColor: const Color(0xFFF3F6F4),
+      backgroundColor: const Color(0xFFF3F8F5),
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
             padding: const EdgeInsets.all(20),
-            child: Card(
-              elevation: 3,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(18),
-                side: const BorderSide(color: Color(0xFF0B532C), width: 1.5),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(3),
-                      decoration: const BoxDecoration(
-                        color: Color(0xFFD4AF37),
-                        shape: BoxShape.circle,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 440),
+              child: Card(
+                elevation: 3,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(18),
+                  side: BorderSide(color: Colors.green.shade800, width: 1.4),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(22),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      buildSchoolLogo(76),
+                      const SizedBox(height: 12),
+                      const Text(
+                        'GBHSS Ahmed Khan Baloch',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFF0B532C),
+                        ),
                       ),
-                      child: buildSchoolLogo(size: 86),
-                    ),
-                    const SizedBox(height: 12),
-                    const Text(
-                      'GBHSS Ahmed Khan Baloch',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 19,
-                        fontWeight: FontWeight.bold,
-                        color: Color(0xFF0B532C),
+                      const SizedBox(height: 4),
+                      const Text(
+                        'District Thatta • Sindh (Live Cloud)',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 13, color: Colors.black54),
                       ),
-                    ),
-                    const Text(
-                      'District Thatta • Sindh (Live Cloud)',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: Colors.black54,
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 8,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.amber.shade50,
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: Colors.amber.shade400),
-                      ),
-                      child: Row(
-                        children: [
-                          const Icon(
-                            Icons.cloud_done,
-                            color: Color(0xFF0B532C),
+                      const SizedBox(height: 18),
+                      if (_isChecking)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 28),
+                          child: Column(
+                            children: [
+                              CircularProgressIndicator(),
+                              SizedBox(height: 12),
+                              Text('Connecting to Supabase Cloud...'),
+                            ],
                           ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              isSetupMode
-                                  ? 'Principal Initial Setup: Create Principal login credentials on Supabase. Teachers cannot log in directly.'
-                                  : 'Principal Login Only: Only the Principal can log in to authorize teachers.',
-                              style: const TextStyle(fontSize: 12),
+                        )
+                      else if (_errorMessage != null) ...[
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: Colors.red.shade50,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: Colors.red.shade200),
+                          ),
+                          child: Text(
+                            _errorMessage!,
+                            style: TextStyle(
+                              color: Colors.red.shade900,
+                              fontSize: 12.5,
                             ),
                           ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    if (isSetupMode) ...[
-                      TextField(
-                        controller: _nameController,
-                        decoration: InputDecoration(
-                          labelText: 'Principal Full Name',
-                          prefixIcon: const Icon(Icons.person),
-                          border: const OutlineInputBorder(),
-                          suffixIcon: IconButton(
-                            icon: const Icon(Icons.clear),
-                            onPressed: () => _nameController.clear(),
+                        ),
+                        const SizedBox(height: 14),
+                        SizedBox(
+                          width: double.infinity,
+                          child: FilledButton.icon(
+                            onPressed: _loadPrincipalConfig,
+                            icon: const Icon(Icons.refresh),
+                            label: const Text('Retry Cloud Connection'),
                           ),
                         ),
-                      ),
-                      const SizedBox(height: 12),
-                    ],
-                    TextField(
-                      controller: _userController,
-                      decoration: InputDecoration(
-                        labelText: 'Principal Username / ID',
-                        prefixIcon: const Icon(Icons.badge),
-                        border: const OutlineInputBorder(),
-                        suffixIcon: IconButton(
-                          icon: const Icon(Icons.clear),
-                          onPressed: () => _userController.clear(),
+                      ] else if (!_hasPrincipal) ...[
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: Colors.amber.shade50,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: Colors.amber.shade400),
+                          ),
+                          child: const Text(
+                            'Principal Initial Setup: Create Principal login credentials on Supabase. Teachers cannot log in directly.',
+                            style: TextStyle(fontSize: 12.5),
+                          ),
                         ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: _passController,
-                      obscureText: _obscurePassword,
-                      decoration: InputDecoration(
-                        labelText: 'Principal Password / PIN',
-                        prefixIcon: const Icon(Icons.lock),
-                        border: const OutlineInputBorder(),
-                        suffixIcon: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            IconButton(
+                        const SizedBox(height: 14),
+                        TextField(
+                          controller: _nameController,
+                          decoration: const InputDecoration(
+                            labelText: 'Principal Full Name',
+                            prefixIcon: Icon(Icons.person),
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _usernameController,
+                          decoration: const InputDecoration(
+                            labelText: 'Principal Username / ID',
+                            prefixIcon: Icon(Icons.badge),
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _passwordController,
+                          obscureText: _obscureSetupPass,
+                          decoration: InputDecoration(
+                            labelText: 'Principal Password / PIN',
+                            prefixIcon: const Icon(Icons.lock),
+                            border: const OutlineInputBorder(),
+                            suffixIcon: IconButton(
                               icon: Icon(
-                                _obscurePassword
+                                _obscureSetupPass
                                     ? Icons.visibility
                                     : Icons.visibility_off,
                               ),
                               onPressed: () => setState(
-                                () => _obscurePassword = !_obscurePassword,
+                                () => _obscureSetupPass = !_obscureSetupPass,
                               ),
                             ),
-                            IconButton(
-                              icon: const Icon(Icons.clear),
-                              onPressed: () => _passController.clear(),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    if (isSetupMode) ...[
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: _confirmPassController,
-                        obscureText: _obscurePassword,
-                        decoration: InputDecoration(
-                          labelText: 'Confirm Password / PIN',
-                          prefixIcon: const Icon(Icons.lock_outline),
-                          border: const OutlineInputBorder(),
-                          suffixIcon: IconButton(
-                            icon: const Icon(Icons.clear),
-                            onPressed: () => _confirmPassController.clear(),
                           ),
                         ),
-                      ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _confirmPasswordController,
+                          obscureText: _obscureSetupPass,
+                          decoration: const InputDecoration(
+                            labelText: 'Confirm Password / PIN',
+                            prefixIcon: Icon(Icons.lock_outline),
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        SizedBox(
+                          width: double.infinity,
+                          height: 46,
+                          child: FilledButton.icon(
+                            onPressed:
+                                _isSubmitting ? null : _createPrincipalAccount,
+                            icon: _isSubmitting
+                                ? const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: Colors.white,
+                                    ),
+                                  )
+                                : const Icon(Icons.cloud_done),
+                            label: const Text('Save Principal Account & Unlock'),
+                          ),
+                        ),
+                      ] else ...[
+                        TextField(
+                          controller: _loginUserController,
+                          decoration: const InputDecoration(
+                            labelText: 'Principal Username / ID',
+                            prefixIcon: Icon(Icons.badge),
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _loginPassController,
+                          obscureText: _obscureLoginPass,
+                          onSubmitted: (_) => _loginPrincipal(),
+                          decoration: InputDecoration(
+                            labelText: 'Principal Password / PIN',
+                            prefixIcon: const Icon(Icons.lock),
+                            border: const OutlineInputBorder(),
+                            suffixIcon: IconButton(
+                              icon: Icon(
+                                _obscureLoginPass
+                                    ? Icons.visibility
+                                    : Icons.visibility_off,
+                              ),
+                              onPressed: () => setState(
+                                () => _obscureLoginPass = !_obscureLoginPass,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        SizedBox(
+                          width: double.infinity,
+                          height: 46,
+                          child: FilledButton.icon(
+                            onPressed: _loginPrincipal,
+                            icon: const Icon(Icons.login),
+                            label: const Text('Login as Principal'),
+                          ),
+                        ),
+                      ],
                     ],
-                    if (_errorMessage != null) ...[
-                      const SizedBox(height: 12),
-                      Text(
-                        _errorMessage!,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          color: Colors.red,
-                          fontWeight: FontWeight.w600,
-                          fontSize: 13,
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 18),
-                    SizedBox(
-                      width: double.infinity,
-                      height: 48,
-                      child: FilledButton.icon(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: const Color(0xFF0B532C),
-                        ),
-                        onPressed: _isSubmitting
-                            ? null
-                            : (isSetupMode
-                                ? _registerPrincipal
-                                : _verifyPrincipalLogin),
-                        icon: _isSubmitting
-                            ? const SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: Colors.white,
-                                ),
-                              )
-                            : const Icon(Icons.login),
-                        label: Text(
-                          _isSubmitting
-                              ? 'Connecting to Cloud...'
-                              : (isSetupMode
-                                  ? 'Save Principal Account & Unlock'
-                                  : 'Principal Login & Unlock for Teachers'),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    TextButton.icon(
-                      onPressed: _loadPrincipalFromCloud,
-                      icon: const Icon(Icons.refresh, size: 18),
-                      label: const Text('Retry Cloud Connection'),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ),
@@ -738,68 +741,51 @@ class _PrincipalAuthGateState extends State<PrincipalAuthGate> {
     );
   }
 }
-class AttendanceHomeScreen extends StatefulWidget {
-  final String principalId;
+
+class AttendanceDashboardScreen extends StatefulWidget {
   final String principalName;
   final String principalUsername;
-  final VoidCallback onLockSession;
-  final void Function(String name, String username, String password)
-      onCredentialsUpdated;
 
-  const AttendanceHomeScreen({
+  const AttendanceDashboardScreen({
     super.key,
-    required this.principalId,
     required this.principalName,
     required this.principalUsername,
-    required this.onLockSession,
-    required this.onCredentialsUpdated,
   });
 
   @override
-  State<AttendanceHomeScreen> createState() => _AttendanceHomeScreenState();
+  State<AttendanceDashboardScreen> createState() =>
+      _AttendanceDashboardScreenState();
 }
 
-class _AttendanceHomeScreenState extends State<AttendanceHomeScreen> {
-  int _selectedIndex = 0;
-  bool _isLoading = true;
+class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
+  int _selectedNavIndex = 0;
+  bool _isLoadingData = true;
   String? _syncError;
 
   final List<SchoolClassInfo> _classes = [];
-  String? _selectedClass;
-  DateTime _selectedDate = DateTime.now();
-
-  int _selectedReportMonth = DateTime.now().month;
-  int _selectedReportYear = DateTime.now().year;
-
   final List<StudentRecord> _students = [];
-  final List<AttendanceLogEntry> _records = [];
+  final Map<String, AttendanceEntry> _attendanceMap = {};
+
+  String? _selectedClassFilter;
+  DateTime _selectedDate = DateTime.now();
+  String _searchQuery = '';
+
+  int _reportMonth = DateTime.now().month;
+  int _reportYear = DateTime.now().year;
+  String? _reportClassFilter;
 
   @override
   void initState() {
     super.initState();
-    _loadAllFromCloud();
+    _loadAllCloudData();
   }
 
-  String _toDateKey(DateTime dt) {
-    final y = dt.year.toString().padLeft(4, '0');
-    final m = dt.month.toString().padLeft(2, '0');
-    final d = dt.day.toString().padLeft(2, '0');
-    return '$y-$m-$d';
-  }
+  String _attendanceKey(String studentId, String dateKey) =>
+      '${studentId}_$dateKey';
 
-  void _showErrorSnack(Object error) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        backgroundColor: Colors.red.shade700,
-        content: Text('Cloud Sync Error: $error'),
-      ),
-    );
-  }
-
-  Future<void> _loadAllFromCloud() async {
+  Future<void> _loadAllCloudData() async {
     setState(() {
-      _isLoading = true;
+      _isLoadingData = true;
       _syncError = null;
     });
 
@@ -810,2169 +796,633 @@ class _AttendanceHomeScreenState extends State<AttendanceHomeScreen> {
       );
       final studentRows = await SupabaseCloudService.fetchRows(
         'students',
-        querySuffix: 'order=name.asc',
+        querySuffix: 'order=roll_no.asc',
       );
       final recordRows = await SupabaseCloudService.fetchRows(
         'attendance_records',
-        querySuffix: 'order=recorded_at.desc',
+        querySuffix: 'order=updated_at.desc',
       );
 
       if (!mounted) return;
+
+      final loadedClasses =
+          classRows.map((r) => SchoolClassInfo.fromDbJson(r)).toList();
+      final loadedStudents =
+          studentRows.map((r) => StudentRecord.fromDbJson(r)).toList();
+      final loadedRecords = <String, AttendanceEntry>{};
+
+      for (final r in recordRows) {
+        final entry = AttendanceEntry.fromDbJson(r);
+        if (entry.studentId.isNotEmpty && entry.dateKey.isNotEmpty) {
+          final key = entry.id.isNotEmpty
+              ? entry.id
+              : _attendanceKey(entry.studentId, entry.dateKey);
+          loadedRecords[key] = entry;
+        }
+      }
+
       setState(() {
         _classes
           ..clear()
-          ..addAll(classRows.map(SchoolClassInfo.fromDbJson));
-
+          ..addAll(loadedClasses);
         _students
           ..clear()
-          ..addAll(studentRows.map(StudentRecord.fromDbJson));
-
-        _records
+          ..addAll(loadedStudents);
+        _attendanceMap
           ..clear()
-          ..addAll(recordRows.map(AttendanceLogEntry.fromDbJson));
+          ..addAll(loadedRecords);
 
-        final names = _classes.map((c) => c.className).toList();
-        if (names.isEmpty) {
-          _selectedClass = null;
-        } else if (!names.contains(_selectedClass)) {
-          _selectedClass = names.first;
+        if (_selectedClassFilter != null &&
+            !_classes.any((c) => c.className == _selectedClassFilter)) {
+          _selectedClassFilter = null;
         }
-        _isLoading = false;
+        if (_reportClassFilter != null &&
+            !_classes.any((c) => c.className == _reportClassFilter)) {
+          _reportClassFilter = null;
+        }
+        _isLoadingData = false;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _syncError = e.toString();
-        _isLoading = false;
+        _syncError = 'Failed to sync from Supabase: $e';
+        _isLoadingData = false;
       });
     }
   }
 
-  SchoolClassInfo? _getClassInfo(String? className) {
-    if (className == null) return null;
-    for (final c in _classes) {
-      if (c.className == className) return c;
-    }
-    return null;
+  void _showSnack(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
-  AttendanceLogEntry? _findRecord(String studentId, String dateKey) {
-    for (final r in _records) {
-      if (r.studentId == studentId && r.dateKey == dateKey) {
-        return r;
-      }
-    }
-    return null;
-  }
+  Future<void> _openAddClassDialog({SchoolClassInfo? editing}) async {
+    final classCtrl = TextEditingController(text: editing?.className ?? '');
+    final teacherCtrl = TextEditingController(text: editing?.teacherName ?? '');
 
-  Future<void> _markStudentAttendance(
-    StudentRecord student,
-    AttendanceStatus status,
-  ) async {
-    final now = DateTime.now();
-    final dateKey = _toDateKey(_selectedDate);
-    final existing = _findRecord(student.id, dateKey);
-    final entryId = existing?.id ?? now.microsecondsSinceEpoch.toString();
-
-    final entry = AttendanceLogEntry(
-      id: entryId,
-      studentId: student.id,
-      studentName: student.name,
-      fatherName: student.fatherName,
-      rollNo: student.rollNo,
-      className: student.className,
-      status: status,
-      dateKey: dateKey,
-      recordedAt: now,
-    );
-
-    try {
-      await SupabaseCloudService.upsertRow(
-        'attendance_records',
-        entry.toDbJson(),
-      );
-      if (!mounted) return;
-      setState(() {
-        _records.removeWhere(
-          (r) => r.studentId == student.id && r.dateKey == dateKey,
-        );
-        _records.insert(0, entry);
-      });
-    } catch (e) {
-      _showErrorSnack(e);
-    }
-  }
-
-  Future<void> _clearSingleStudentAttendance(StudentRecord student) async {
-    final dateKey = _toDateKey(_selectedDate);
-    final existing = _findRecord(student.id, dateKey);
-    try {
-      if (existing != null && existing.id.isNotEmpty) {
-        await SupabaseCloudService.deleteByEq(
-          'attendance_records',
-          'id',
-          existing.id,
-        );
-      }
-      if (!mounted) return;
-      setState(() {
-        _records.removeWhere(
-          (r) => r.studentId == student.id && r.dateKey == dateKey,
-        );
-      });
-    } catch (e) {
-      _showErrorSnack(e);
-    }
-  }
-
-  Future<void> _clearEntireClassSheet() async {
-    if (_selectedClass == null) return;
-    final dateKey = _toDateKey(_selectedDate);
-
-    final confirm = await showDialog<bool>(
+    final confirmed = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Clear Sheet Attendance?'),
-        content: Text(
-          'Erase all attendance marks for $_selectedClass on ${_formatDateOnly(_selectedDate)} from cloud?',
+      builder: (ctx) => AlertDialog(
+        title: Text(editing == null ? 'Add Class' : 'Edit Class'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: classCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Class / Section Name (e.g. 9th-A)',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: teacherCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Class Teacher Name',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
+            onPressed: () => Navigator.pop(ctx, false),
             child: const Text('Cancel'),
           ),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: Colors.red),
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Erase'),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Save to Cloud'),
           ),
         ],
       ),
     );
 
-    if (confirm == true) {
-      final toDelete = _records
-          .where((r) => r.className == _selectedClass && r.dateKey == dateKey)
-          .toList();
-      try {
-        for (final rec in toDelete) {
-          await SupabaseCloudService.deleteByEq(
-            'attendance_records',
-            'id',
-            rec.id,
-          );
-        }
-        if (!mounted) return;
-        setState(() {
-          _records.removeWhere(
-            (r) => r.className == _selectedClass && r.dateKey == dateKey,
-          );
-        });
-      } catch (e) {
-        _showErrorSnack(e);
-      }
+    if (confirmed != true) return;
+    final className = classCtrl.text.trim();
+    final teacherName = teacherCtrl.text.trim();
+    if (className.isEmpty || teacherName.isEmpty) {
+      _showSnack('Please enter both Class Name and Teacher Name.');
+      return;
+    }
+
+    final item = SchoolClassInfo(
+      id: editing?.id ??
+          'cls_${DateTime.now().millisecondsSinceEpoch}_${className.replaceAll(RegExp(r'\s+'), '_')}',
+      className: className,
+      teacherName: teacherName,
+    );
+
+    try {
+      await SupabaseCloudService.upsertRow('school_classes', item.toDbJson());
+      await _loadAllCloudData();
+      _showSnack('Class saved on cloud.');
+    } catch (e) {
+      _showSnack('Error saving class: $e');
     }
   }
-
-  void _showAddOrEditClassDialog({SchoolClassInfo? existingClass}) {
-    final isEditing = existingClass != null;
-    final classController =
-        TextEditingController(text: existingClass?.className ?? '');
-    final teacherController =
-        TextEditingController(text: existingClass?.teacherName ?? '');
-
-    showDialog(
+    Future<void> _deleteClass(SchoolClassInfo cls) async {
+    final ok = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(
-          isEditing
-              ? 'Edit Class & Class Teacher'
-              : 'Add Class & Class Teacher',
-        ),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: classController,
-                autofocus: true,
-                decoration: InputDecoration(
-                  labelText: 'Class Name (e.g. Class 9-A)',
-                  border: const OutlineInputBorder(),
-                  suffixIcon: IconButton(
-                    icon: const Icon(Icons.clear),
-                    onPressed: () => classController.clear(),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: teacherController,
-                decoration: InputDecoration(
-                  labelText: 'Class Teacher Name (Manual Entry)',
-                  border: const OutlineInputBorder(),
-                  suffixIcon: IconButton(
-                    icon: const Icon(Icons.clear),
-                    onPressed: () => teacherController.clear(),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              final newClassName = classController.text.trim();
-              final newTeacherName = teacherController.text.trim();
-              if (newClassName.isEmpty) return;
-
-              final finalTeacher = newTeacherName.isEmpty
-                  ? 'Not Assigned'
-                  : newTeacherName;
-
-              try {
-                if (isEditing) {
-                  final oldClassName = existingClass.className;
-                  final updatedClass = SchoolClassInfo(
-                    id: existingClass.id,
-                    className: newClassName,
-                    teacherName: finalTeacher,
-                  );
-                  await SupabaseCloudService.upsertRow(
-                    'school_classes',
-                    updatedClass.toDbJson(),
-                  );
-
-                  if (oldClassName != newClassName) {
-                    for (final s in _students) {
-                      if (s.className == oldClassName) {
-                        await SupabaseCloudService.upsertRow('students', {
-                          ...s.toDbJson(),
-                          'class_name': newClassName,
-                        });
-                      }
-                    }
-                    for (final r in _records) {
-                      if (r.className == oldClassName) {
-                        await SupabaseCloudService.upsertRow(
-                          'attendance_records',
-                          {
-                            ...r.toDbJson(),
-                            'class_name': newClassName,
-                          },
-                        );
-                      }
-                    }
-                  }
-
-                  if (!mounted) return;
-                  setState(() {
-                    final idx = _classes
-                        .indexWhere((c) => c.id == existingClass.id);
-                    if (idx != -1) _classes[idx] = updatedClass;
-                    if (_selectedClass == oldClassName) {
-                      _selectedClass = newClassName;
-                    }
-                    for (int i = 0; i < _students.length; i++) {
-                      if (_students[i].className == oldClassName) {
-                        _students[i] = StudentRecord(
-                          id: _students[i].id,
-                          name: _students[i].name,
-                          fatherName: _students[i].fatherName,
-                          rollNo: _students[i].rollNo,
-                          className: newClassName,
-                          parentContact: _students[i].parentContact,
-                        );
-                      }
-                    }
-                    for (int i = 0; i < _records.length; i++) {
-                      if (_records[i].className == oldClassName) {
-                        _records[i] = AttendanceLogEntry(
-                          id: _records[i].id,
-                          studentId: _records[i].studentId,
-                          studentName: _records[i].studentName,
-                          fatherName: _records[i].fatherName,
-                          rollNo: _records[i].rollNo,
-                          className: newClassName,
-                          status: _records[i].status,
-                          dateKey: _records[i].dateKey,
-                          recordedAt: _records[i].recordedAt,
-                        );
-                      }
-                    }
-                  });
-                } else {
-                  final newClass = SchoolClassInfo(
-                    id: DateTime.now().microsecondsSinceEpoch.toString(),
-                    className: newClassName,
-                    teacherName: finalTeacher,
-                  );
-                  await SupabaseCloudService.upsertRow(
-                    'school_classes',
-                    newClass.toDbJson(),
-                  );
-                  if (!mounted) return;
-                  setState(() {
-                    _classes.add(newClass);
-                    _selectedClass = newClassName;
-                  });
-                }
-
-                if (dialogContext.mounted) Navigator.pop(dialogContext);
-              } catch (e) {
-                _showErrorSnack(e);
-              }
-            },
-            child: Text(isEditing ? 'Update' : 'Save'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _deleteClass(SchoolClassInfo clsInfo) async {
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
+      builder: (ctx) => AlertDialog(
         title: const Text('Delete Class?'),
         content: Text(
-          'Delete "${clsInfo.className}" and its students from cloud database?',
+          'Delete "${cls.className}" from cloud? Students in this class will remain unless deleted.',
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
+            onPressed: () => Navigator.pop(ctx, false),
             child: const Text('Cancel'),
           ),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: Colors.red),
-            onPressed: () => Navigator.pop(dialogContext, true),
+            onPressed: () => Navigator.pop(ctx, true),
             child: const Text('Delete'),
           ),
         ],
       ),
     );
+    if (ok != true) return;
 
-    if (confirm == true) {
-      try {
-        await SupabaseCloudService.deleteByEq(
-          'attendance_records',
-          'class_name',
-          clsInfo.className,
-        );
-        await SupabaseCloudService.deleteByEq(
-          'students',
-          'class_name',
-          clsInfo.className,
-        );
-        await SupabaseCloudService.deleteByEq(
-          'school_classes',
-          'id',
-          clsInfo.id,
-        );
-
-        if (!mounted) return;
-        setState(() {
-          _classes.removeWhere((c) => c.id == clsInfo.id);
-          _students.removeWhere((s) => s.className == clsInfo.className);
-          _records.removeWhere((r) => r.className == clsInfo.className);
-          if (_selectedClass == clsInfo.className) {
-            _selectedClass =
-                _classes.isNotEmpty ? _classes.first.className : null;
-          }
-        });
-      } catch (e) {
-        _showErrorSnack(e);
-      }
+    try {
+      await SupabaseCloudService.deleteByEq('school_classes', 'id', cls.id);
+      await _loadAllCloudData();
+      _showSnack('Class deleted.');
+    } catch (e) {
+      _showSnack('Failed to delete class: $e');
     }
   }
 
-  void _showAddOrEditStudentDialog({StudentRecord? existingStudent}) {
-    if (_classes.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please add a Class & Class Teacher first.'),
-        ),
-      );
+  Future<void> _openAddStudentDialog({StudentRecord? editing}) async {
+    if (_classes.isEmpty && editing == null) {
+      _showSnack('Please add at least one Class first.');
       return;
     }
 
-    final isEditing = existingStudent != null;
-    final nameController =
-        TextEditingController(text: existingStudent?.name ?? '');
-    final fatherController =
-        TextEditingController(text: existingStudent?.fatherName ?? '');
-    final rollController = TextEditingController(
-      text: (existingStudent != null && existingStudent.rollNo != '-')
-          ? existingStudent.rollNo
-          : '',
-    );
-    final contactController =
-        TextEditingController(text: existingStudent?.parentContact ?? '');
+    final nameCtrl = TextEditingController(text: editing?.name ?? '');
+    final fatherCtrl = TextEditingController(text: editing?.fatherName ?? '');
+    final rollCtrl = TextEditingController(text: editing?.rollNo ?? '');
+    final phoneCtrl = TextEditingController(text: editing?.parentContact ?? '');
+    String chosenClass = editing?.className ??
+        (_selectedClassFilter ?? _classes.first.className);
 
-    final classNames = _classes.map((c) => c.className).toList();
-    String targetClass =
-        existingStudent?.className ?? (_selectedClass ?? classNames.first);
-    if (!classNames.contains(targetClass)) {
-      targetClass = classNames.first;
-    }
-
-    showDialog(
+    final confirmed = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setModalState) => AlertDialog(
-          title: Text(isEditing ? 'Edit Student Details' : 'Add Student'),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: Text(editing == null ? 'Add Student' : 'Edit Student'),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 TextField(
-                  controller: nameController,
-                  autofocus: true,
-                  decoration: InputDecoration(
-                    labelText: 'Student Name',
-                    border: const OutlineInputBorder(),
-                    suffixIcon: IconButton(
-                      icon: const Icon(Icons.clear),
-                      onPressed: () => nameController.clear(),
-                    ),
+                  controller: nameCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Student Full Name',
+                    border: OutlineInputBorder(),
                   ),
                 ),
                 const SizedBox(height: 10),
                 TextField(
-                  controller: fatherController,
-                  decoration: InputDecoration(
+                  controller: fatherCtrl,
+                  decoration: const InputDecoration(
                     labelText: 'Father Name',
-                    border: const OutlineInputBorder(),
-                    suffixIcon: IconButton(
-                      icon: const Icon(Icons.clear),
-                      onPressed: () => fatherController.clear(),
-                    ),
+                    border: OutlineInputBorder(),
                   ),
                 ),
                 const SizedBox(height: 10),
                 TextField(
-                  controller: rollController,
-                  decoration: InputDecoration(
-                    labelText: 'Roll Number',
-                    border: const OutlineInputBorder(),
-                    suffixIcon: IconButton(
-                      icon: const Icon(Icons.clear),
-                      onPressed: () => rollController.clear(),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: contactController,
-                  keyboardType: TextInputType.phone,
-                  decoration: InputDecoration(
-                    labelText: 'Parent Contact Number',
-                    border: const OutlineInputBorder(),
-                    suffixIcon: IconButton(
-                      icon: const Icon(Icons.clear),
-                      onPressed: () => contactController.clear(),
-                    ),
+                  controller: rollCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Roll No / GR No',
+                    border: OutlineInputBorder(),
                   ),
                 ),
                 const SizedBox(height: 10),
                 DropdownButtonFormField<String>(
-                  value: targetClass,
+                  initialValue: _classes.any((c) => c.className == chosenClass)
+                      ? chosenClass
+                      : (_classes.isNotEmpty ? _classes.first.className : null),
                   decoration: const InputDecoration(
                     labelText: 'Class',
                     border: OutlineInputBorder(),
                   ),
-                  items: classNames
-                      .map((c) => DropdownMenuItem(value: c, child: Text(c)))
+                  items: _classes
+                      .map(
+                        (c) => DropdownMenuItem(
+                          value: c.className,
+                          child: Text(c.className),
+                        ),
+                      )
                       .toList(),
                   onChanged: (val) {
-                    if (val != null) {
-                      setModalState(() => targetClass = val);
-                    }
+                    if (val != null) setLocal(() => chosenClass = val);
                   },
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: phoneCtrl,
+                  keyboardType: TextInputType.phone,
+                  decoration: const InputDecoration(
+                    labelText: 'Parent Contact (Optional)',
+                    border: OutlineInputBorder(),
+                  ),
                 ),
               ],
             ),
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
+              onPressed: () => Navigator.pop(ctx, false),
               child: const Text('Cancel'),
             ),
             FilledButton(
-              onPressed: () async {
-                final name = nameController.text.trim();
-                final father = fatherController.text.trim();
-                final roll = rollController.text.trim();
-                final contact = contactController.text.trim();
-                if (name.isEmpty) return;
-
-                final finalFather = father.isEmpty ? '-' : father;
-                final finalRoll = roll.isEmpty ? '-' : roll;
-                final finalContact = contact.isEmpty ? 'Not Provided' : contact;
-
-                try {
-                  if (isEditing) {
-                    final updated = StudentRecord(
-                      id: existingStudent.id,
-                      name: name,
-                      fatherName: finalFather,
-                      rollNo: finalRoll,
-                      className: targetClass,
-                      parentContact: finalContact,
-                    );
-                    await SupabaseCloudService.upsertRow(
-                      'students',
-                      updated.toDbJson(),
-                    );
-
-                    for (final r in _records) {
-                      if (r.studentId == existingStudent.id) {
-                        await SupabaseCloudService.upsertRow(
-                          'attendance_records',
-                          {
-                            ...r.toDbJson(),
-                            'student_name': name,
-                            'father_name': finalFather,
-                            'roll_no': finalRoll,
-                            'class_name': targetClass,
-                          },
-                        );
-                      }
-                    }
-
-                    if (!mounted) return;
-                    setState(() {
-                      _selectedClass = targetClass;
-                      final idx = _students
-                          .indexWhere((s) => s.id == existingStudent.id);
-                      if (idx != -1) _students[idx] = updated;
-                      for (int i = 0; i < _records.length; i++) {
-                        if (_records[i].studentId == existingStudent.id) {
-                          _records[i] = AttendanceLogEntry(
-                            id: _records[i].id,
-                            studentId: existingStudent.id,
-                            studentName: name,
-                            fatherName: finalFather,
-                            rollNo: finalRoll,
-                            className: targetClass,
-                            status: _records[i].status,
-                            dateKey: _records[i].dateKey,
-                            recordedAt: _records[i].recordedAt,
-                          );
-                        }
-                      }
-                    });
-                  } else {
-                    final newStudent = StudentRecord(
-                      id: DateTime.now().microsecondsSinceEpoch.toString(),
-                      name: name,
-                      fatherName: finalFather,
-                      rollNo: finalRoll,
-                      className: targetClass,
-                      parentContact: finalContact,
-                    );
-                    await SupabaseCloudService.upsertRow(
-                      'students',
-                      newStudent.toDbJson(),
-                    );
-                    if (!mounted) return;
-                    setState(() {
-                      _selectedClass = targetClass;
-                      _students.add(newStudent);
-                    });
-                  }
-
-                  if (dialogContext.mounted) Navigator.pop(dialogContext);
-                } catch (e) {
-                  _showErrorSnack(e);
-                }
-              },
-              child: Text(isEditing ? 'Update' : 'Save'),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Save to Cloud'),
             ),
           ],
         ),
       ),
     );
+
+    if (confirmed != true) return;
+    final name = nameCtrl.text.trim();
+    final father = fatherCtrl.text.trim();
+    final roll = rollCtrl.text.trim();
+    final contact = phoneCtrl.text.trim();
+
+    if (name.isEmpty || roll.isEmpty || chosenClass.isEmpty) {
+      _showSnack('Student Name, Roll No, and Class are required.');
+      return;
+    }
+
+    final student = StudentRecord(
+      id: editing?.id ??
+          'stu_${DateTime.now().millisecondsSinceEpoch}_${roll.replaceAll(RegExp(r'\W+'), '_')}',
+      name: name,
+      fatherName: father,
+      rollNo: roll,
+      className: chosenClass,
+      parentContact: contact,
+    );
+
+    try {
+      await SupabaseCloudService.upsertRow('students', student.toDbJson());
+      await _loadAllCloudData();
+      _showSnack('Student saved on cloud.');
+    } catch (e) {
+      _showSnack('Error saving student: $e');
+    }
   }
 
-  Future<void> _deleteStudent(StudentRecord student) async {
-    final confirm = await showDialog<bool>(
+  Future<void> _deleteStudent(StudentRecord stu) async {
+    final ok = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
+      builder: (ctx) => AlertDialog(
         title: const Text('Delete Student?'),
-        content: Text(
-          'Remove "${student.name}" and their attendance records from cloud?',
-        ),
+        content: Text('Remove "${stu.name}" (${stu.rollNo}) from cloud?'),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
+            onPressed: () => Navigator.pop(ctx, false),
             child: const Text('Cancel'),
           ),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: Colors.red),
-            onPressed: () => Navigator.pop(dialogContext, true),
+            onPressed: () => Navigator.pop(ctx, true),
             child: const Text('Delete'),
           ),
         ],
       ),
     );
+    if (ok != true) return;
 
-    if (confirm == true) {
-      try {
-        await SupabaseCloudService.deleteByEq(
-          'attendance_records',
-          'student_id',
-          student.id,
-        );
-        await SupabaseCloudService.deleteByEq('students', 'id', student.id);
-        if (!mounted) return;
-        setState(() {
-          _students.removeWhere((s) => s.id == student.id);
-          _records.removeWhere((r) => r.studentId == student.id);
-        });
-      } catch (e) {
-        _showErrorSnack(e);
-      }
-    }
-  }
-
-  void _showPrincipalSettingsDialog() {
-    final nameCtrl = TextEditingController(text: widget.principalName);
-    final userCtrl = TextEditingController(text: widget.principalUsername);
-    final passCtrl = TextEditingController();
-
-    showDialog(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Principal Login Settings (Cloud)'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: nameCtrl,
-                decoration: InputDecoration(
-                  labelText: 'Principal Name',
-                  border: const OutlineInputBorder(),
-                  suffixIcon: IconButton(
-                    icon: const Icon(Icons.clear),
-                    onPressed: () => nameCtrl.clear(),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: userCtrl,
-                decoration: InputDecoration(
-                  labelText: 'Principal Username',
-                  border: const OutlineInputBorder(),
-                  suffixIcon: IconButton(
-                    icon: const Icon(Icons.clear),
-                    onPressed: () => userCtrl.clear(),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: passCtrl,
-                obscureText: true,
-                decoration: InputDecoration(
-                  labelText: 'New Password / PIN',
-                  border: const OutlineInputBorder(),
-                  suffixIcon: IconButton(
-                    icon: const Icon(Icons.clear),
-                    onPressed: () => passCtrl.clear(),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              final n = nameCtrl.text.trim();
-              final u = userCtrl.text.trim();
-              final p = passCtrl.text.trim();
-              if (n.isNotEmpty && u.isNotEmpty && p.length >= 4) {
-                try {
-                  await SupabaseCloudService.upsertRow('principal_config', {
-                    'id': widget.principalId,
-                    'principal_name': n,
-                    'username': u,
-                    'password': p,
-                  });
-                  widget.onCredentialsUpdated(n, u, p);
-                  if (dialogContext.mounted) Navigator.pop(dialogContext);
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text(
-                          'Principal login credentials updated on cloud.',
-                        ),
-                      ),
-                    );
-                  }
-                } catch (e) {
-                  _showErrorSnack(e);
-                }
-              }
-            },
-            child: const Text('Update Login'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _openIndividualStudentSheetAndReceipt(StudentRecord student) {
-    final classInfo = _getClassInfo(student.className);
-    final teacherName = classInfo?.teacherName ?? 'Not Assigned';
-
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => StudentIndividualSheetScreen(
-          student: student,
-          teacherName: teacherName,
-          principalName: widget.principalName,
-          allRecords: _records,
-          initialMonth: _selectedReportMonth,
-          initialYear: _selectedReportYear,
-        ),
-      ),
-    );
-  }
-
-  void _showEditLogDialog(AttendanceLogEntry rec) {
-    AttendanceStatus selectedStatus = rec.status;
-
-    showDialog(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setModalState) => AlertDialog(
-          title: Text('Edit Attendance: ${rec.studentName}'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Class: ${rec.className} • Roll: ${rec.rollNo}'),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                children: [
-                  ChoiceChip(
-                    label: const Text('Present'),
-                    selected: selectedStatus == AttendanceStatus.present,
-                    selectedColor: Colors.green.shade100,
-                    onSelected: (_) => setModalState(
-                      () => selectedStatus = AttendanceStatus.present,
-                    ),
-                  ),
-                  ChoiceChip(
-                    label: const Text('Absent'),
-                    selected: selectedStatus == AttendanceStatus.absent,
-                    selectedColor: Colors.red.shade100,
-                    onSelected: (_) => setModalState(
-                      () => selectedStatus = AttendanceStatus.absent,
-                    ),
-                  ),
-                  ChoiceChip(
-                    label: const Text('Leave'),
-                    selected: selectedStatus == AttendanceStatus.leave,
-                    selectedColor: Colors.orange.shade100,
-                    onSelected: (_) => setModalState(
-                      () => selectedStatus = AttendanceStatus.leave,
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () async {
-                final now = DateTime.now();
-                final updated = AttendanceLogEntry(
-                  id: rec.id,
-                  studentId: rec.studentId,
-                  studentName: rec.studentName,
-                  fatherName: rec.fatherName,
-                  rollNo: rec.rollNo,
-                  className: rec.className,
-                  status: selectedStatus,
-                  dateKey: rec.dateKey,
-                  recordedAt: now,
-                );
-                try {
-                  await SupabaseCloudService.upsertRow(
-                    'attendance_records',
-                    updated.toDbJson(),
-                  );
-                  if (!mounted) return;
-                  setState(() {
-                    final idx = _records.indexWhere((r) => r.id == rec.id);
-                    if (idx != -1) _records[idx] = updated;
-                  });
-                  if (dialogContext.mounted) Navigator.pop(dialogContext);
-                } catch (e) {
-                  _showErrorSnack(e);
-                }
-              },
-              child: const Text('Update'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Future<void> _deleteSingleLog(AttendanceLogEntry rec) async {
     try {
-      await SupabaseCloudService.deleteByEq('attendance_records', 'id', rec.id);
-      if (!mounted) return;
-      setState(() {
-        _records.removeWhere((r) => r.id == rec.id);
-      });
+      await SupabaseCloudService.deleteByEq('students', 'id', stu.id);
+      await _loadAllCloudData();
+      _showSnack('Student removed.');
     } catch (e) {
-      _showErrorSnack(e);
+      _showSnack('Failed to delete student: $e');
     }
   }
 
-  Future<void> _clearAllLogs() async {
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Clear All Logs?'),
-        content: const Text(
-          'Erase all saved attendance history records from cloud database?',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: Colors.red),
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Erase All'),
-          ),
-        ],
-      ),
+  Future<void> _markAttendance(
+    StudentRecord student,
+    AttendanceStatus status,
+  ) async {
+    final dateKey = _formatDateOnly(_selectedDate);
+    final id = _attendanceKey(student.id, dateKey);
+    final entry = AttendanceEntry(
+      id: id,
+      studentId: student.id,
+      studentName: student.name,
+      rollNo: student.rollNo,
+      className: student.className,
+      dateKey: dateKey,
+      status: status,
+      markedBy: '${widget.principalName} (${widget.principalUsername})',
+      updatedAt: _formatDateTime(DateTime.now()),
     );
 
-    if (confirm == true) {
-      try {
-        await SupabaseCloudService.deleteAllRows('attendance_records');
-        if (!mounted) return;
-        setState(() => _records.clear());
-      } catch (e) {
-        _showErrorSnack(e);
-      }
+    setState(() {
+      _attendanceMap[id] = entry;
+    });
+
+    try {
+      await SupabaseCloudService.upsertRow('attendance_records', entry.toDbJson());
+    } catch (e) {
+      _showSnack('Cloud sync error while marking attendance: $e');
+      await _loadAllCloudData();
     }
+  }
+
+  Future<void> _markAllVisiblePresent(List<StudentRecord> visibleStudents) async {
+    if (visibleStudents.isEmpty) return;
+    final dateKey = _formatDateOnly(_selectedDate);
+    final nowStr = _formatDateTime(DateTime.now());
+    final actor = '${widget.principalName} (${widget.principalUsername})';
+
+    try {
+      for (final s in visibleStudents) {
+        final id = _attendanceKey(s.id, dateKey);
+        final entry = AttendanceEntry(
+          id: id,
+          studentId: s.id,
+          studentName: s.name,
+          rollNo: s.rollNo,
+          className: s.className,
+          dateKey: dateKey,
+          status: AttendanceStatus.present,
+          markedBy: actor,
+          updatedAt: nowStr,
+        );
+        _attendanceMap[id] = entry;
+        await SupabaseCloudService.upsertRow(
+          'attendance_records',
+          entry.toDbJson(),
+        );
+      }
+      if (mounted) setState(() {});
+      _showSnack('Marked ${visibleStudents.length} students Present on cloud.');
+    } catch (e) {
+      _showSnack('Error marking all present: $e');
+      await _loadAllCloudData();
+    }
+  }
+
+  List<StudentRecord> _filteredStudents() {
+    return _students.where((s) {
+      final matchesClass =
+          _selectedClassFilter == null || s.className == _selectedClassFilter;
+      final q = _searchQuery.trim().toLowerCase();
+      final matchesQuery = q.isEmpty ||
+          s.name.toLowerCase().contains(q) ||
+          s.fatherName.toLowerCase().contains(q) ||
+          s.rollNo.toLowerCase().contains(q) ||
+          s.className.toLowerCase().contains(q);
+      return matchesClass && matchesQuery;
+    }).toList();
+  }
+
+  AttendanceStatus? _statusForStudentOnSelectedDate(String studentId) {
+    final dateKey = _formatDateOnly(_selectedDate);
+    final entry = _attendanceMap[_attendanceKey(studentId, dateKey)];
+    return entry?.status;
   }
 
   Future<void> _pickDate() async {
     final picked = await showDatePicker(
       context: context,
       initialDate: _selectedDate,
-      firstDate: DateTime(2020),
-      lastDate: DateTime(2035),
+      firstDate: DateTime(2020, 1, 1),
+      lastDate: DateTime(2035, 12, 31),
     );
-    if (picked != null) {
+    if (picked != null && mounted) {
       setState(() => _selectedDate = picked);
     }
   }
-    Widget _buildSchoolHeaderBanner() {
-    final currentClassInfo = _getClassInfo(_selectedClass);
 
-    return Card(
-      elevation: 2,
-      color: const Color(0xFF0B532C),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: const BorderSide(color: Color(0xFFD4AF37), width: 1.5),
+  Future<void> _clearAllCloudData() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Clear All Cloud Records?'),
+        content: const Text(
+          'This will delete all classes, students, and attendance rows from Supabase (Principal account stays). Continue?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Clear All'),
+          ),
+        ],
       ),
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
+    );
+    if (ok != true) return;
+
+    try {
+      await SupabaseCloudService.deleteAllRows('attendance_records');
+      await SupabaseCloudService.deleteAllRows('students');
+      await SupabaseCloudService.deleteAllRows('school_classes');
+      await _loadAllCloudData();
+      _showSnack('All cloud school records cleared.');
+    } catch (e) {
+      _showSnack('Error clearing cloud data: $e');
+    }
+  }
+
+  void _logoutPrincipal() {
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(builder: (_) => const PrincipalAuthGate()),
+    );
+  }
+
+  void _openStudentReceiptSheet(
+    StudentRecord student,
+    List<AttendanceEntry> studentRecords,
+  ) {
+    int p = 0;
+    int a = 0;
+    int l = 0;
+    for (final rec in studentRecords) {
+      if (rec.status == AttendanceStatus.present) p++;
+      if (rec.status == AttendanceStatus.absent) a++;
+      if (rec.status == AttendanceStatus.leave) l++;
+    }
+    final total = p + a + l;
+    final pct = total == 0 ? '0.0' : ((p / total) * 100).toStringAsFixed(1);
+
+    final receiptSummaryText = [
+      'GBHSS Ahmed Khan Baloch (District Thatta, Sindh)',
+      'Official Attendance Receipt / Slip',
+      '----------------------------------------',
+      'Period: ${_monthName(_reportMonth)} $_reportYear',
+      'Student Name: ${student.name}',
+      'Father Name: ${student.fatherName.isEmpty ? '-' : student.fatherName}',
+      'Roll No: ${student.rollNo} | Class: ${student.className}',
+      'Present: $p | Absent: $a | Leave: $l | Total: $total',
+      'Attendance %: $pct%',
+      'Generated: ${_formatDateTime(DateTime.now())}',
+    ].join('\n');
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (ctx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.72,
+        minChildSize: 0.45,
+        maxChildSize: 0.92,
+        builder: (ctx, scrollController) => ListView(
+          controller: scrollController,
+          padding: const EdgeInsets.all(16),
           children: [
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(2),
-                  decoration: const BoxDecoration(
-                    color: Color(0xFFD4AF37),
-                    shape: BoxShape.circle,
-                  ),
-                  child: buildSchoolLogo(size: 72),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'GBHSS Ahmed Khan Baloch',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 17,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      const SizedBox(height: 3),
-                      const Text(
-                        'District Thatta • Sindh (Cloud Connected)',
-                        style: TextStyle(
-                          color: Color(0xFFFDE047),
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        'Principal: ${widget.principalName}',
-                        style: const TextStyle(
-                          color: Colors.white70,
-                          fontSize: 11,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            if (currentClassInfo != null) ...[
-              const Divider(color: Colors.white24, height: 18),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    'Class: ${currentClassInfo.className}',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w600,
-                      fontSize: 13,
-                    ),
-                  ),
-                  Text(
-                    'Class Teacher: ${currentClassInfo.teacherName}',
-                    style: const TextStyle(
-                      color: Color(0xFFFDE047),
-                      fontWeight: FontWeight.w600,
-                      fontSize: 13,
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildClassSelectorDropdown() {
-    final classNames = _classes.map((c) => c.className).toList();
-    if (classNames.isEmpty) {
-      return const Text(
-        'No classes yet. Tap + Add Class to create a class and assign a Class Teacher.',
-      );
-    }
-    return DropdownButtonFormField<String>(
-      value: classNames.contains(_selectedClass)
-          ? _selectedClass
-          : classNames.first,
-      decoration: const InputDecoration(
-        labelText: 'Select Class',
-        border: OutlineInputBorder(),
-      ),
-      items: classNames
-          .map((c) => DropdownMenuItem(value: c, child: Text(c)))
-          .toList(),
-      onChanged: (val) => setState(() => _selectedClass = val),
-    );
-  }
-
-  Widget _buildAttendanceSheetTab() {
-    final dateKey = _toDateKey(_selectedDate);
-    final classStudents = _selectedClass == null
-        ? <StudentRecord>[]
-        : _students.where((s) => s.className == _selectedClass).toList();
-
-    int presentCount = 0;
-    int absentCount = 0;
-    int leaveCount = 0;
-
-    for (final s in classStudents) {
-      final rec = _findRecord(s.id, dateKey);
-      if (rec?.status == AttendanceStatus.present) presentCount++;
-      if (rec?.status == AttendanceStatus.absent) absentCount++;
-      if (rec?.status == AttendanceStatus.leave) leaveCount++;
-    }
-
-    final hasAnyMarked = (presentCount + absentCount + leaveCount) > 0;
-
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        _buildSchoolHeaderBanner(),
-        const SizedBox(height: 12),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Row(
-                      children: [
-                        const Icon(Icons.calendar_today, color: Colors.blue),
-                        const SizedBox(width: 8),
-                        Text('Date: ${_formatDateOnly(_selectedDate)}'),
-                      ],
-                    ),
-                    TextButton(
-                      onPressed: _pickDate,
-                      child: const Text('Change Date'),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                _buildClassSelectorDropdown(),
-                const SizedBox(height: 12),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceAround,
-                  children: [
-                    Text(
-                      'Present: $presentCount',
-                      style: const TextStyle(
-                        color: Colors.green,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    Text(
-                      'Absent: $absentCount',
-                      style: const TextStyle(
-                        color: Colors.red,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    Text(
-                      'Leave: $leaveCount',
-                      style: const TextStyle(
-                        color: Colors.orange,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ],
-                ),
-                if (hasAnyMarked) ...[
-                  const SizedBox(height: 8),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: TextButton.icon(
-                      onPressed: _clearEntireClassSheet,
-                      icon: const Icon(
-                        Icons.backspace_outlined,
-                        color: Colors.red,
-                        size: 18,
-                      ),
-                      label: const Text(
-                        'Clear Sheet',
-                        style: TextStyle(color: Colors.red),
-                      ),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        if (classStudents.isEmpty)
-          const Card(
-            child: Padding(
-              padding: EdgeInsets.all(20),
-              child: Text(
-                'No students in this class yet. Add students to mark attendance.',
-              ),
-            ),
-          )
-        else
-          ...classStudents.map((student) {
-            final currentRec = _findRecord(student.id, dateKey);
-            final status = currentRec?.status;
-
-            return Card(
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                '${student.name} (Roll: ${student.rollNo})',
-                                style: const TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                              Text(
-                                'Father: ${student.fatherName} • Contact: ${student.parentContact}',
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  color: Colors.black87,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        IconButton(
-                          icon: const Icon(
-                            Icons.receipt_long,
-                            size: 21,
-                            color: Color(0xFF0B532C),
-                          ),
-                          tooltip: 'Individual Sheet & Receipt',
-                          onPressed: () =>
-                              _openIndividualStudentSheetAndReceipt(student),
-                        ),
-                        IconButton(
-                          icon: const Icon(
-                            Icons.edit,
-                            size: 20,
-                            color: Colors.blueGrey,
-                          ),
-                          tooltip: 'Edit Student',
-                          onPressed: () => _showAddOrEditStudentDialog(
-                            existingStudent: student,
-                          ),
-                        ),
-                        if (currentRec != null)
-                          IconButton(
-                            icon: const Icon(
-                              Icons.backspace_outlined,
-                              size: 20,
-                              color: Colors.red,
-                            ),
-                            tooltip: 'Erase Mark',
-                            onPressed: () =>
-                                _clearSingleStudentAttendance(student),
-                          ),
-                      ],
-                    ),
-                    if (currentRec != null)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 2),
-                        child: Text(
-                          'Marked: ${_formatDateTime(currentRec.recordedAt)}',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: Colors.grey,
-                          ),
-                        ),
-                      ),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      children: [
-                        ChoiceChip(
-                          label: const Text('Present'),
-                          selected: status == AttendanceStatus.present,
-                          selectedColor: Colors.green.shade100,
-                          onSelected: (_) => _markStudentAttendance(
-                            student,
-                            AttendanceStatus.present,
-                          ),
-                        ),
-                        ChoiceChip(
-                          label: const Text('Absent'),
-                          selected: status == AttendanceStatus.absent,
-                          selectedColor: Colors.red.shade100,
-                          onSelected: (_) => _markStudentAttendance(
-                            student,
-                            AttendanceStatus.absent,
-                          ),
-                        ),
-                        ChoiceChip(
-                          label: const Text('Leave'),
-                          selected: status == AttendanceStatus.leave,
-                          selectedColor: Colors.orange.shade100,
-                          onSelected: (_) => _markStudentAttendance(
-                            student,
-                            AttendanceStatus.leave,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            );
-          }),
-      ],
-    );
-  }
-
-  Widget _buildStudentsTab() {
-    final classInfo = _getClassInfo(_selectedClass);
-    final classStudents = _selectedClass == null
-        ? <StudentRecord>[]
-        : _students.where((s) => s.className == _selectedClass).toList();
-
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Class-Wise Student Directory',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 10),
-                _buildClassSelectorDropdown(),
-                if (classInfo != null) ...[
-                  const SizedBox(height: 10),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        'Class Teacher: ${classInfo.teacherName}',
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xFF0B532C),
-                        ),
-                      ),
-                      Text('Total: ${classStudents.length}'),
-                    ],
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        if (classStudents.isEmpty)
-          const Card(
-            child: Padding(
-              padding: EdgeInsets.all(20),
-              child: Text(
-                'No students added in this class yet. Tap + Add Student.',
-              ),
-            ),
-          )
-        else
-          ...classStudents.map(
-            (student) => Card(
-              child: ListTile(
-                leading: const CircleAvatar(
-                  backgroundColor: Color(0xFFE8F5E9),
-                  child: Icon(Icons.person, color: Color(0xFF0B532C)),
-                ),
-                title: Text(
-                  '${student.name} (Roll: ${student.rollNo})',
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                ),
-                subtitle: Text(
-                  'Father: ${student.fatherName}\nParent Contact: ${student.parentContact}',
-                ),
-                isThreeLine: true,
-                onTap: () => _openIndividualStudentSheetAndReceipt(student),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    IconButton(
-                      icon: const Icon(
-                        Icons.receipt_long,
-                        color: Color(0xFF0B532C),
-                      ),
-                      tooltip: 'Sheet & Receipt',
-                      onPressed: () =>
-                          _openIndividualStudentSheetAndReceipt(student),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.edit, color: Colors.blue),
-                      tooltip: 'Edit Student',
-                      onPressed: () => _showAddOrEditStudentDialog(
-                        existingStudent: student,
-                      ),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.delete_outline, color: Colors.red),
-                      tooltip: 'Delete Student',
-                      onPressed: () => _deleteStudent(student),
-                    ),
-                  ],
+            Center(
+              child: Container(
+                width: 44,
+                height: 4,
+                margin: const EdgeInsets.only(bottom: 12),
+                decoration: BoxDecoration(
+                  color: Colors.black26,
+                  borderRadius: BorderRadius.circular(8),
                 ),
               ),
             ),
-          ),
-      ],
-    );
-  }
-    Widget _buildMonthlyResultTab() {
-    final classInfo = _getClassInfo(_selectedClass);
-    final classStudents = _selectedClass == null
-        ? <StudentRecord>[]
-        : _students.where((s) => s.className == _selectedClass).toList();
-
-    final monthPrefix =
-        '${_selectedReportYear.toString().padLeft(4, '0')}-${_selectedReportMonth.toString().padLeft(2, '0')}-';
-
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Monthly Class Attendance Result',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 10),
-                _buildClassSelectorDropdown(),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: DropdownButtonFormField<int>(
-                        value: _selectedReportMonth,
-                        decoration: const InputDecoration(
-                          labelText: 'Month',
-                          border: OutlineInputBorder(),
-                        ),
-                        items: List.generate(
-                          12,
-                          (i) => DropdownMenuItem(
-                            value: i + 1,
-                            child: Text(_monthName(i + 1)),
-                          ),
-                        ),
-                        onChanged: (val) {
-                          if (val != null) {
-                            setState(() => _selectedReportMonth = val);
-                          }
-                        },
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: DropdownButtonFormField<int>(
-                        value: _selectedReportYear,
-                        decoration: const InputDecoration(
-                          labelText: 'Year',
-                          border: OutlineInputBorder(),
-                        ),
-                        items: List.generate(8, (i) => 2024 + i)
-                            .map(
-                              (yr) => DropdownMenuItem(
-                                value: yr,
-                                child: Text('$yr'),
-                              ),
-                            )
-                            .toList(),
-                        onChanged: (val) {
-                          if (val != null) {
-                            setState(() => _selectedReportYear = val);
-                          }
-                        },
-                      ),
-                    ),
-                  ],
-                ),
-                if (classInfo != null) ...[
-                  const SizedBox(height: 10),
-                  Text(
-                    'Class Teacher: ${classInfo.teacherName}',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w600,
-                      color: Color(0xFF0B532C),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        if (classStudents.isEmpty)
-          const Card(
-            child: Padding(
-              padding: EdgeInsets.all(20),
-              child: Text('No students in this class for monthly result.'),
-            ),
-          )
-        else
-          ...classStudents.map((student) {
-            final monthRecs = _records
-                .where(
-                  (r) =>
-                      r.studentId == student.id &&
-                      r.dateKey.startsWith(monthPrefix),
-                )
-                .toList();
-
-            final pCount = monthRecs
-                .where((r) => r.status == AttendanceStatus.present)
-                .length;
-            final aCount = monthRecs
-                .where((r) => r.status == AttendanceStatus.absent)
-                .length;
-            final lCount = monthRecs
-                .where((r) => r.status == AttendanceStatus.leave)
-                .length;
-            final totalDays = monthRecs.length;
-            final percentage =
-                totalDays > 0 ? (pCount / totalDays) * 100.0 : 0.0;
-
-            return Card(
+            Card(
+              color: const Color(0xFFF6FBF8),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+                side: const BorderSide(color: Color(0xFF0B532C), width: 1.2),
+              ),
               child: Padding(
                 padding: const EdgeInsets.all(14),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
+                        buildSchoolLogo(46),
+                        const SizedBox(width: 10),
                         Expanded(
-                          child: Text(
-                            '${student.name} (Roll: ${student.rollNo})',
-                            style: const TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: percentage >= 75
-                                ? Colors.green.shade100
-                                : Colors.orange.shade100,
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Text(
-                            '${percentage.toStringAsFixed(1)}%',
-                            style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              color: percentage >= 75
-                                  ? Colors.green.shade900
-                                  : Colors.orange.shade900,
-                            ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'GBHSS Ahmed Khan Baloch',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 16,
+                                  color: Color(0xFF0B532C),
+                                ),
+                              ),
+                              Text(
+                                '${_monthName(_reportMonth)} $_reportYear Attendance Receipt',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: Colors.black54,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ],
                     ),
-                    Text(
-                      'Father: ${student.fatherName} • Parent: ${student.parentContact}',
-                      style: const TextStyle(fontSize: 12, color: Colors.black54),
+                    const Divider(height: 18),
+                    _receiptRow('Student:', student.name),
+                    _receiptRow(
+                      'Father Name:',
+                      student.fatherName.isEmpty ? '-' : student.fatherName,
                     ),
-                    const SizedBox(height: 8),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text('Total Days: $totalDays'),
-                        Text(
-                          'Present: $pCount',
-                          style: const TextStyle(
-                            color: Colors.green,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        Text(
-                          'Absent: $aCount',
-                          style: const TextStyle(
-                            color: Colors.red,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        Text(
-                          'Leave: $lCount',
-                          style: const TextStyle(
-                            color: Colors.orange,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ],
+                    _receiptRow(
+                      'Roll / Class:',
+                      '${student.rollNo} • ${student.className}',
                     ),
-                    const SizedBox(height: 8),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: OutlinedButton.icon(
-                        onPressed: () =>
-                            _openIndividualStudentSheetAndReceipt(student),
-                        icon: const Icon(Icons.receipt_long, size: 18),
-                        label: const Text('View Sheet & Receipt'),
+                    _receiptRow(
+                      'Summary:',
+                      'P: $p  |  A: $a  |  L: $l  ($pct%)',
+                      valueColor: const Color(0xFF0B532C),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: const Color(0xFF0B532C),
+                ),
+                onPressed: () async {
+                  await Clipboard.setData(
+                    ClipboardData(text: receiptSummaryText),
+                  );
+                  if (ctx.mounted) {
+                    ScaffoldMessenger.of(ctx).showSnackBar(
+                      const SnackBar(
+                        content: Text(
+                          'Attendance Receipt copied! Ready to send to parent.',
+                        ),
+                      ),
+                    );
+                  }
+                },
+                icon: const Icon(Icons.copy),
+                label: const Text('Copy Official Receipt / Invoice'),
+              ),
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              'Individual Date-by-Date Attendance Sheet',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 8),
+            if (studentRecords.isEmpty)
+              const Card(
+                child: Padding(
+                  padding: EdgeInsets.all(16),
+                  child: Text('No attendance records for this month.'),
+                ),
+              )
+            else
+              ...studentRecords.map((rec) {
+                final (label, color) = switch (rec.status) {
+                  AttendanceStatus.present => ('Present', Colors.green),
+                  AttendanceStatus.absent => ('Absent', Colors.red),
+                  AttendanceStatus.leave => ('Leave', Colors.orange),
+                };
+                return Card(
+                  margin: const EdgeInsets.only(bottom: 6),
+                  child: ListTile(
+                    leading: Icon(Icons.event_available, color: color),
+                    title: Text('Date: ${rec.dateKey}'),
+                    subtitle: Text('Saved: ${rec.updatedAt}'),
+                    trailing: Text(
+                      label,
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: color,
                       ),
                     ),
-                  ],
-                ),
-              ),
-            );
-          }),
-      ],
-    );
-  }
-
-  Widget _buildClassesTab() {
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        if (_classes.isEmpty)
-          const Card(
-            child: Padding(
-              padding: EdgeInsets.all(20),
-              child: Text(
-                'No classes added yet. Tap + Add Class to add a class and its Class Teacher.',
-              ),
-            ),
-          )
-        else
-          ..._classes.map(
-            (clsInfo) => Card(
-              child: ListTile(
-                leading: const Icon(Icons.class_, color: Colors.teal),
-                title: Text(
-                  clsInfo.className,
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                ),
-                subtitle: Text(
-                  'Class Teacher: ${clsInfo.teacherName}\nStudents: ${_students.where((s) => s.className == clsInfo.className).length}',
-                ),
-                isThreeLine: true,
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    IconButton(
-                      icon: const Icon(Icons.edit, color: Colors.blue),
-                      tooltip: 'Edit Class & Teacher',
-                      onPressed: () =>
-                          _showAddOrEditClassDialog(existingClass: clsInfo),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.delete_outline, color: Colors.red),
-                      tooltip: 'Delete Class',
-                      onPressed: () => _deleteClass(clsInfo),
-                    ),
-                  ],
-                ),
-                onTap: () {
-                  setState(() {
-                    _selectedClass = clsInfo.className;
-                    _selectedIndex = 1;
-                  });
-                },
-              ),
-            ),
-          ),
-      ],
-    );
-  }
-
-  Widget _buildHistoryTab() {
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        if (_records.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Align(
-              alignment: Alignment.centerRight,
-              child: TextButton.icon(
-                onPressed: _clearAllLogs,
-                icon: const Icon(Icons.delete_sweep, color: Colors.red),
-                label: const Text(
-                  'Clear All Logs',
-                  style: TextStyle(color: Colors.red),
-                ),
-              ),
-            ),
-          ),
-        if (_records.isEmpty)
-          const Card(
-            child: Padding(
-              padding: EdgeInsets.all(20),
-              child: Text('No attendance history recorded yet.'),
-            ),
-          )
-        else
-          ..._records.map((rec) {
-            final (label, color) = switch (rec.status) {
-              AttendanceStatus.present => ('Present', Colors.green),
-              AttendanceStatus.absent => ('Absent', Colors.red),
-              AttendanceStatus.leave => ('Leave', Colors.orange),
-            };
-            return Card(
-              child: ListTile(
-                leading: Icon(Icons.schedule, color: color),
-                title: Text('${rec.studentName} — $label'),
-                subtitle: Text(
-                  '${rec.className} • Roll: ${rec.rollNo} • Father: ${rec.fatherName}\n${_formatDateTime(rec.recordedAt)}',
-                ),
-                isThreeLine: true,
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    IconButton(
-                      icon: const Icon(Icons.edit, color: Colors.blue),
-                      tooltip: 'Edit Log',
-                      onPressed: () => _showEditLogDialog(rec),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.delete_outline, color: Colors.red),
-                      tooltip: 'Erase Log',
-                      onPressed: () => _deleteSingleLog(rec),
-                    ),
-                  ],
-                ),
-              ),
-            );
-          }),
-      ],
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (_isLoading) {
-      return const Scaffold(
-        body: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              CircularProgressIndicator(),
-              SizedBox(height: 12),
-              Text('Syncing with Supabase Cloud...'),
-            ],
-          ),
-        ),
-      );
-    }
-
-    if (_syncError != null) {
-      return Scaffold(
-        appBar: AppBar(title: const Text('GBHSS Ahmed Khan Baloch')),
-        body: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.cloud_off, size: 48, color: Colors.red),
-                const SizedBox(height: 12),
-                Text(
-                  'Could not load cloud data:\n$_syncError',
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 16),
-                FilledButton.icon(
-                  onPressed: _loadAllFromCloud,
-                  icon: const Icon(Icons.refresh),
-                  label: const Text('Retry Sync'),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-    }
-
-    final pages = [
-      _buildAttendanceSheetTab(),
-      _buildStudentsTab(),
-      _buildMonthlyResultTab(),
-      _buildClassesTab(),
-      _buildHistoryTab(),
-    ];
-
-    final titles = [
-      'GBHSS Ahmed Khan Baloch',
-      'Class Student Lists',
-      'Monthly Class Result',
-      'Classes & Teachers',
-      'Attendance Date & Time Log',
-    ];
-
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(titles[_selectedIndex]),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.sync, color: Color(0xFF0B532C)),
-            tooltip: 'Sync Cloud Data',
-            onPressed: _loadAllFromCloud,
-          ),
-          IconButton(
-            icon: const Icon(Icons.lock, color: Color(0xFF0B532C)),
-            tooltip: 'Lock Session (Principal Only)',
-            onPressed: widget.onLockSession,
-          ),
-        ],
-      ),
-      drawer: Drawer(
-        child: ListView(
-          children: [
-            DrawerHeader(
-              decoration: const BoxDecoration(color: Color(0xFF0B532C)),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  buildSchoolLogo(size: 54),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'GBHSS Ahmed Khan Baloch',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 15,
-                      fontWeight: FontWeight.bold,
-                    ),
                   ),
-                  Text(
-                    'Principal: ${widget.principalName}',
-                    style: const TextStyle(
-                      color: Color(0xFFFDE047),
-                      fontSize: 12,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            ListTile(
-              leading: const Icon(Icons.fact_check, color: Colors.blue),
-              title: const Text('Daily Attendance Sheet'),
-              selected: _selectedIndex == 0,
-              onTap: () {
-                setState(() => _selectedIndex = 0);
-                Navigator.pop(context);
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.people, color: Colors.green),
-              title: const Text('Students (Class-Wise)'),
-              selected: _selectedIndex == 1,
-              onTap: () {
-                setState(() => _selectedIndex = 1);
-                Navigator.pop(context);
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.assessment, color: Colors.purple),
-              title: const Text('Monthly Class Result'),
-              selected: _selectedIndex == 2,
-              onTap: () {
-                setState(() => _selectedIndex = 2);
-                Navigator.pop(context);
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.class_, color: Colors.teal),
-              title: const Text('Classes & Teachers'),
-              selected: _selectedIndex == 3,
-              onTap: () {
-                setState(() => _selectedIndex = 3);
-                Navigator.pop(context);
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.schedule, color: Colors.amber),
-              title: const Text('Attendance Log'),
-              selected: _selectedIndex == 4,
-              onTap: () {
-                setState(() => _selectedIndex = 4);
-                Navigator.pop(context);
-              },
-            ),
-            const Divider(),
-            ListTile(
-              leading: const Icon(Icons.sync, color: Colors.blue),
-              title: const Text('Refresh / Sync Cloud'),
-              onTap: () {
-                Navigator.pop(context);
-                _loadAllFromCloud();
-              },
-            ),
-            ListTile(
-              leading: const Icon(
-                Icons.admin_panel_settings,
-                color: Color(0xFF0B532C),
-              ),
-              title: const Text('Principal Login Settings'),
-              onTap: () {
-                Navigator.pop(context);
-                _showPrincipalSettingsDialog();
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.lock_outline, color: Colors.red),
-              title: const Text('Lock App (Principal Only)'),
-              onTap: () {
-                Navigator.pop(context);
-                widget.onLockSession();
-              },
-            ),
+                );
+              }),
           ],
         ),
       ),
-      body: pages[_selectedIndex],
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _selectedIndex > 3 ? 0 : _selectedIndex,
-        onDestinationSelected: (index) => setState(() => _selectedIndex = index),
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.fact_check, color: Colors.blue),
-            label: 'Sheet',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.people, color: Colors.green),
-            label: 'Students',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.assessment, color: Colors.purple),
-            label: 'Result',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.class_, color: Colors.teal),
-            label: 'Classes',
-          ),
-        ],
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () {
-          if (_selectedIndex == 3) {
-            _showAddOrEditClassDialog();
-          } else {
-            _showAddOrEditStudentDialog();
-          }
-        },
-        icon: const Icon(Icons.add),
-        label: Text(_selectedIndex == 3 ? 'Add Class' : 'Add Student'),
-      ),
     );
   }
-}
-
-class StudentIndividualSheetScreen extends StatefulWidget {
-  final StudentRecord student;
-  final String teacherName;
-  final String principalName;
-  final List<AttendanceLogEntry> allRecords;
-  final int initialMonth;
-  final int initialYear;
-
-  const StudentIndividualSheetScreen({
-    super.key,
-    required this.student,
-    required this.teacherName,
-    required this.principalName,
-    required this.allRecords,
-    required this.initialMonth,
-    required this.initialYear,
-    });
-
-  @override
-  State<StudentIndividualSheetScreen> createState() =>
-      _StudentIndividualSheetScreenState();
-}
-
-class _StudentIndividualSheetScreenState
-    extends State<StudentIndividualSheetScreen> {
-  late int _month;
-  late int _year;
-
-  @override
-  void initState() {
-    super.initState();
-    _month = widget.initialMonth;
-    _year = widget.initialYear;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final monthPrefix =
-        '${_year.toString().padLeft(4, '0')}-${_month.toString().padLeft(2, '0')}-';
-
-    final studentRecords = widget.allRecords
-        .where(
-          (r) =>
-              r.studentId == widget.student.id &&
-              r.dateKey.startsWith(monthPrefix),
-        )
-        .toList()
-      ..sort((a, b) => a.dateKey.compareTo(b.dateKey));
-
-    final pCount = studentRecords
-        .where((r) => r.status == AttendanceStatus.present)
-        .length;
-    final aCount = studentRecords
-        .where((r) => r.status == AttendanceStatus.absent)
-        .length;
-    final lCount = studentRecords
-        .where((r) => r.status == AttendanceStatus.leave)
-        .length;
-    final total = studentRecords.length;
-    final pct = total > 0 ? (pCount / total) * 100.0 : 0.0;
-
-    final receiptNo =
-        'AKB-$_year${_month.toString().padLeft(2, '0')}-${widget.student.rollNo}';
-    final issuedAt = _formatDateTime(DateTime.now());
-
-    final receiptSummaryText = '''
-========================================
-   GBHSS AHMED KHAN BALOCH
-   District Thatta • Sindh
-   OFFICIAL ATTENDANCE RECEIPT / INVOICE
-========================================
-Receipt No : $receiptNo
-Issued At  : $issuedAt
-Month/Year : ${_monthName(_month)} $_year
-----------------------------------------
-Student Name   : ${widget.student.name}
-Father Name    : ${widget.student.fatherName}
-Roll Number    : ${widget.student.rollNo}
-Class          : ${widget.student.className}
-Class Teacher  : ${widget.teacherName}
-Parent Contact : ${widget.student.parentContact}
-----------------------------------------
-Working Days   : $total
-Present Days   : $pCount
-Absent Days    : $aCount
-Leave Days     : $lCount
-Attendance %   : ${pct.toStringAsFixed(1)}%
-----------------------------------------
-Authorized By  : Principal ${widget.principalName}
-========================================
-''';
-
-    return Scaffold(
-      appBar: AppBar(
-        title: Text('${widget.student.name} • Sheet & Receipt'),
-      ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: DropdownButtonFormField<int>(
-                  value: _month,
-                  decoration: const InputDecoration(
-                    labelText: 'Month',
-                    border: OutlineInputBorder(),
-                  ),
-                  items: List.generate(
-                    12,
-                    (i) => DropdownMenuItem(
-                      value: i + 1,
-                      child: Text(_monthName(i + 1)),
-                    ),
-                  ),
-                  onChanged: (val) {
-                    if (val != null) setState(() => _month = val);
-                  },
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: DropdownButtonFormField<int>(
-                  value: _year,
-                  decoration: const InputDecoration(
-                    labelText: 'Year',
-                    border: OutlineInputBorder(),
-                  ),
-                  items: List.generate(8, (i) => 2024 + i)
-                      .map(
-                        (yr) => DropdownMenuItem(value: yr, child: Text('$yr')),
-                      )
-                      .toList(),
-                  onChanged: (val) {
-                    if (val != null) setState(() => _year = val);
-                  },
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Card(
-            elevation: 3,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
-              side: const BorderSide(color: Color(0xFF0B532C), width: 1.5),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      buildSchoolLogo(size: 56),
-                      const SizedBox(width: 12),
-                      const Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'GBHSS Ahmed Khan Baloch',
-                              style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.bold,
-                                color: Color(0xFF0B532C),
-                              ),
-                            ),
-                            Text(
-                              'District Thatta • Sindh',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            Text(
-                              'ATTENDANCE RECEIPT / INVOICE',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.deepOrange,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  const Divider(height: 20),
-                  _receiptRow('Receipt No:', receiptNo),
-                  _receiptRow('Issued Date & Time:', issuedAt),
-                  _receiptRow('Report Period:', '${_monthName(_month)} $_year'),
-                  const Divider(height: 18),
-                  _receiptRow('Student Name:', widget.student.name),
-                  _receiptRow('Father Name:', widget.student.fatherName),
-                  _receiptRow('Roll Number:', widget.student.rollNo),
-                  _receiptRow('Class:', widget.student.className),
-                  _receiptRow('Class Teacher:', widget.teacherName),
-                  _receiptRow('Parent Contact:', widget.student.parentContact),
-                  const Divider(height: 18),
-                  _receiptRow('Total Marked Days:', '$total'),
-                  _receiptRow('Present:', '$pCount', valueColor: Colors.green),
-                  _receiptRow('Absent:', '$aCount', valueColor: Colors.red),
-                  _receiptRow('Leave:', '$lCount', valueColor: Colors.orange),
-                  _receiptRow(
-                    'Attendance Percentage:',
-                    '${pct.toStringAsFixed(1)}%',
-                    valueColor: const Color(0xFF0B532C),
-                  ),
-                  const Divider(height: 18),
-                  _receiptRow(
-                    'Verified By:',
-                    'Principal ${widget.principalName}',
-                  ),
-                  const SizedBox(height: 12),
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xFF0B532C),
-                      ),
-                      onPressed: () async {
-                        await Clipboard.setData(
-                          ClipboardData(text: receiptSummaryText),
-                        );
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text(
-                                'Attendance Receipt copied! Ready to send to parent.',
-                              ),
-                            ),
-                          );
-                        }
-                      },
-                      icon: const Icon(Icons.copy),
-                      label: const Text('Copy Official Receipt / Invoice'),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 16),
-          const Text(
-            'Individual Date-by-Date Attendance Sheet',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-          ),
-          const SizedBox(height: 8),
-          if (studentRecords.isEmpty)
-            const Card(
-              child: Padding(
-                padding: EdgeInsets.all(16),
-                child: Text('No attendance records for this month.'),
-              ),
-            )
-          else
-            ...studentRecords.map((rec) {
-              final (label, color) = switch (rec.status) {
-                AttendanceStatus.present => ('Present', Colors.green),
-                AttendanceStatus.absent => ('Absent', Colors.red),
-                AttendanceStatus.leave => ('Leave', Colors.orange),
-              };
-              return Card(
-                child: ListTile(
-                  leading: Icon(Icons.event_available, color: color),
-                  title: Text('Date: ${rec.dateKey}'),
-                  subtitle: Text('Saved: ${_formatDateTime(rec.recordedAt)}'),
-                  trailing: Text(
-                    label,
-                    style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      color: color,
-                    ),
-                  ),
-                ),
-              );
-            }),
-        ],
-      ),
-    );
-  }
-
-  Widget _receiptRow(String label, String value, {Color? valueColor}) {
+    Widget _receiptRow(String label, String value, {Color? valueColor}) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SizedBox(
-            width: 145,
+            width: 105,
             child: Text(
               label,
               style: const TextStyle(color: Colors.black54, fontSize: 13),
@@ -2992,5 +1442,740 @@ Authorized By  : Principal ${widget.principalName}
       ),
     );
   }
+
+  @override
+  Widget build(BuildContext context) {
+    final titles = [
+      'Live Attendance',
+      'Students & Classes',
+      'Monthly Report',
+      'Cloud & Principal',
+    ];
+
+    return Scaffold(
+      backgroundColor: const Color(0xFFF3F8F5),
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF0B532C),
+        foregroundColor: Colors.white,
+        title: Row(
+          children: [
+            buildSchoolLogo(34),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    titles[_selectedNavIndex],
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  Text(
+                    'Principal: ${widget.principalName}',
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      color: Colors.amberAccent,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          IconButton(
+            tooltip: 'Sync from Cloud',
+            onPressed: _isLoadingData ? null : _loadAllCloudData,
+            icon: const Icon(Icons.sync),
+          ),
+          IconButton(
+            tooltip: 'Logout',
+            onPressed: _logoutPrincipal,
+            icon: const Icon(Icons.logout),
+          ),
+        ],
+      ),
+      body: _isLoadingData
+          ? const Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  CircularProgressIndicator(),
+                  SizedBox(height: 12),
+                  Text('Syncing live school data from Supabase...'),
+                ],
+              ),
+            )
+          : _syncError != null
+              ? _buildSyncErrorView()
+              : _buildCurrentTab(),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _selectedNavIndex,
+        onDestinationSelected: (idx) => setState(() => _selectedNavIndex = idx),
+        destinations: const [
+          NavigationDestination(
+            icon: Icon(Icons.fact_check_outlined),
+            selectedIcon: Icon(Icons.fact_check),
+            label: 'Attendance',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.groups_outlined),
+            selectedIcon: Icon(Icons.groups),
+            label: 'Roster',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.bar_chart_outlined),
+            selectedIcon: Icon(Icons.bar_chart),
+            label: 'Report',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.cloud_outlined),
+            selectedIcon: Icon(Icons.cloud),
+            label: 'Cloud',
+          ),
+        ],
+      ),
+      floatingActionButton: _selectedNavIndex == 1
+          ? Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                FloatingActionButton.small(
+                  heroTag: 'add_class_fab',
+                  onPressed: () => _openAddClassDialog(),
+                  tooltip: 'Add Class',
+                  child: const Icon(Icons.class_),
+                ),
+                const SizedBox(height: 10),
+                FloatingActionButton(
+                  heroTag: 'add_student_fab',
+                  onPressed: () => _openAddStudentDialog(),
+                  tooltip: 'Add Student',
+                  child: const Icon(Icons.person_add),
+                ),
+              ],
+            )
+          : null,
+    );
+  }
+
+  Widget _buildSyncErrorView() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Card(
+          child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.cloud_off, size: 46, color: Colors.red.shade700),
+                const SizedBox(height: 10),
+                Text(
+                  _syncError!,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Colors.red.shade900),
+                ),
+                const SizedBox(height: 14),
+                FilledButton.icon(
+                  onPressed: _loadAllCloudData,
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Retry Cloud Sync'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCurrentTab() {
+    switch (_selectedNavIndex) {
+      case 0:
+        return _buildAttendanceTab();
+      case 1:
+        return _buildRosterTab();
+      case 2:
+        return _buildReportTab();
+      default:
+        return _buildCloudTab();
+    }
+  }
+
+  Widget _buildAttendanceTab() {
+    final students = _filteredStudents();
+    int presentCount = 0;
+    int absentCount = 0;
+    int leaveCount = 0;
+
+    for (final s in students) {
+      final st = _statusForStudentOnSelectedDate(s.id);
+      if (st == AttendanceStatus.present) presentCount++;
+      if (st == AttendanceStatus.absent) absentCount++;
+      if (st == AttendanceStatus.leave) leaveCount++;
+    }
+
+    return Column(
+      children: [
+        Card(
+          margin: const EdgeInsets.all(12),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: _pickDate,
+                        icon: const Icon(Icons.calendar_today, size: 18),
+                        label: Text('Date: ${_formatDateOnly(_selectedDate)}'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: DropdownButtonFormField<String?>(
+                        initialValue: _selectedClassFilter,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Class',
+                          isDense: true,
+                          contentPadding: EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 8,
+                          ),
+                          border: OutlineInputBorder(),
+                        ),
+                        items: [
+                          const DropdownMenuItem<String?>(
+                            value: null,
+                            child: Text('All Classes'),
+                          ),
+                          ..._classes.map(
+                            (c) => DropdownMenuItem<String?>(
+                              value: c.className,
+                              child: Text(c.className),
+                            ),
+                          ),
+                        ],
+                        onChanged: (v) =>
+                            setState(() => _selectedClassFilter = v),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  onChanged: (v) => setState(() => _searchQuery = v),
+                  decoration: const InputDecoration(
+                    hintText: 'Search student by name, roll no, or father...',
+                    prefixIcon: Icon(Icons.search),
+                    isDense: true,
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    _statChip('Total: ${students.length}', Colors.blueGrey),
+                    _statChip('Present: $presentCount', Colors.green),
+                    _statChip('Absent: $absentCount', Colors.red),
+                    _statChip('Leave: $leaveCount', Colors.orange),
+                  ],
+                ),
+                if (students.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: () => _markAllVisiblePresent(students),
+                      icon: const Icon(Icons.done_all),
+                      label: const Text('Mark All Shown Present'),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        Expanded(
+          child: students.isEmpty
+              ? const Center(
+                  child: Text(
+                    'No students found. Add classes & students in Roster tab.',
+                    textAlign: TextAlign.center,
+                  ),
+                )
+              : ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+                  itemCount: students.length,
+                  itemBuilder: (ctx, i) {
+                    final s = students[i];
+                    final status = _statusForStudentOnSelectedDate(s.id);
+                    return Card(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      child: Padding(
+                        padding: const EdgeInsets.all(10),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                CircleAvatar(
+                                  backgroundColor: const Color(0xFF0B532C),
+                                  foregroundColor: Colors.white,
+                                  child: Text(
+                                    s.rollNo.isNotEmpty ? s.rollNo : '#',
+                                    style: const TextStyle(fontSize: 12),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        s.name,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 15,
+                                        ),
+                                      ),
+                                      Text(
+                                        'Class: ${s.className}${s.fatherName.isNotEmpty ? ' • F/N: ${s.fatherName}' : ''}',
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          color: Colors.black54,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: _statusButton(
+                                    label: 'Present',
+                                    selected: status == AttendanceStatus.present,
+                                    activeColor: Colors.green.shade700,
+                                    onTap: () => _markAttendance(
+                                      s,
+                                      AttendanceStatus.present,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: _statusButton(
+                                    label: 'Absent',
+                                    selected: status == AttendanceStatus.absent,
+                                    activeColor: Colors.red.shade700,
+                                    onTap: () => _markAttendance(
+                                      s,
+                                      AttendanceStatus.absent,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: _statusButton(
+                                    label: 'Leave',
+                                    selected: status == AttendanceStatus.leave,
+                                    activeColor: Colors.orange.shade800,
+                                    onTap: () => _markAttendance(
+                                      s,
+                                      AttendanceStatus.leave,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget _statChip(String text, Color color) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: color.withValues(alpha: 0.45)),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(
+          color: color,
+          fontWeight: FontWeight.w600,
+          fontSize: 12,
+        ),
+      ),
+    );
+  }
+
+  Widget _statusButton({
+    required String label,
+    required bool selected,
+    required Color activeColor,
+    required VoidCallback onTap,
+  }) {
+    return selected
+        ? FilledButton(
+            onPressed: onTap,
+            style: FilledButton.styleFrom(
+              backgroundColor: activeColor,
+              padding: const EdgeInsets.symmetric(vertical: 8),
+            ),
+            child: Text(label, style: const TextStyle(fontSize: 12.5)),
+          )
+        : OutlinedButton(
+            onPressed: onTap,
+            style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+            ),
+            child: Text(label, style: const TextStyle(fontSize: 12.5)),
+          );
+  }
+
+  Widget _buildRosterTab() {
+    return ListView(
+      padding: const EdgeInsets.all(12),
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              'Classes (${_classes.length})',
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+            ),
+            TextButton.icon(
+              onPressed: () => _openAddClassDialog(),
+              icon: const Icon(Icons.add),
+              label: const Text('Add Class'),
+            ),
+          ],
+        ),
+        if (_classes.isEmpty)
+          const Card(
+            child: Padding(
+              padding: EdgeInsets.all(14),
+              child: Text('No classes added yet.'),
+            ),
+          )
+        else
+          ..._classes.map(
+            (c) => Card(
+              margin: const EdgeInsets.only(bottom: 6),
+              child: ListTile(
+                leading: const Icon(Icons.class_, color: Color(0xFF0B532C)),
+                title: Text(
+                  c.className,
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+                subtitle: Text('Teacher: ${c.teacherName}'),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      icon: const Icon(Icons.edit),
+                      onPressed: () => _openAddClassDialog(editing: c),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.delete_outline, color: Colors.red),
+                      onPressed: () => _deleteClass(c),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        const SizedBox(height: 16),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              'Students (${_students.length})',
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+            ),
+            TextButton.icon(
+              onPressed: () => _openAddStudentDialog(),
+              icon: const Icon(Icons.person_add),
+              label: const Text('Add Student'),
+            ),
+          ],
+        ),
+        if (_students.isEmpty)
+          const Card(
+            child: Padding(
+              padding: EdgeInsets.all(14),
+              child: Text('No students added yet.'),
+            ),
+          )
+        else
+          ..._students.map(
+            (s) => Card(
+              margin: const EdgeInsets.only(bottom: 6),
+              child: ListTile(
+                leading: CircleAvatar(
+                  child: Text(s.rollNo.isNotEmpty ? s.rollNo : 'S'),
+                ),
+                title: Text(
+                  s.name,
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+                subtitle: Text(
+                  'Roll: ${s.rollNo} • Class: ${s.className}${s.parentContact.isNotEmpty ? ' • ${s.parentContact}' : ''}',
+                ),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      icon: const Icon(Icons.edit),
+                      onPressed: () => _openAddStudentDialog(editing: s),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.delete_outline, color: Colors.red),
+                      onPressed: () => _deleteStudent(s),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        const SizedBox(height: 80),
+      ],
+    );
+  }
+
+  Widget _buildReportTab() {
+    final matchingStudents = _students.where((s) {
+      return _reportClassFilter == null || s.className == _reportClassFilter;
+    }).toList();
+
+    final monthEntries = _attendanceMap.values.where((e) {
+      final parts = e.dateKey.split('/');
+      if (parts.length != 3) return false;
+      final m = int.tryParse(parts[1]);
+      final y = int.tryParse(parts[2]);
+      return m == _reportMonth && y == _reportYear;
+    }).toList();
+
+    String summaryText =
+        '${_monthName(_reportMonth)} $_reportYear (${_reportClassFilter ?? 'All Classes'})\n';
+    summaryText += '----------------------------------------\n';
+
+    return ListView(
+      padding: const EdgeInsets.all(12),
+      children: [
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: DropdownButtonFormField<int>(
+                        initialValue: _reportMonth,
+                        decoration: const InputDecoration(
+                          labelText: 'Month',
+                          border: OutlineInputBorder(),
+                        ),
+                        items: List.generate(
+                          12,
+                          (i) => DropdownMenuItem(
+                            value: i + 1,
+                            child: Text(_monthName(i + 1)),
+                          ),
+                        ),
+                        onChanged: (v) {
+                          if (v != null) setState(() => _reportMonth = v);
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: DropdownButtonFormField<int>(
+                        initialValue: _reportYear,
+                        decoration: const InputDecoration(
+                          labelText: 'Year',
+                          border: OutlineInputBorder(),
+                        ),
+                        items: [2024, 2025, 2026, 2027, 2028]
+                            .map(
+                              (y) => DropdownMenuItem(
+                                value: y,
+                                child: Text('$y'),
+                              ),
+                            )
+                            .toList(),
+                        onChanged: (v) {
+                          if (v != null) setState(() => _reportYear = v);
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String?>(
+                  initialValue: _reportClassFilter,
+                  decoration: const InputDecoration(
+                    labelText: 'Class Filter',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: [
+                    const DropdownMenuItem<String?>(
+                      value: null,
+                      child: Text('All Classes'),
+                    ),
+                    ..._classes.map(
+                      (c) => DropdownMenuItem<String?>(
+                        value: c.className,
+                        child: Text(c.className),
+                      ),
+                    ),
+                  ],
+                  onChanged: (v) => setState(() => _reportClassFilter = v),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        ...matchingStudents.map((s) {
+          final stuEntries =
+              monthEntries.where((e) => e.studentId == s.id).toList();
+          final p =
+              stuEntries.where((e) => e.status == AttendanceStatus.present).length;
+          final a =
+              stuEntries.where((e) => e.status == AttendanceStatus.absent).length;
+          final l =
+              stuEntries.where((e) => e.status == AttendanceStatus.leave).length;
+          final total = p + a + l;
+          final pct =
+              total == 0 ? '0.0' : ((p / total) * 100).toStringAsFixed(1);
+
+          summaryText +=
+              '${s.rollNo} | ${s.name} (${s.className}) -> P:$p A:$a L:$l ($pct%)\n';
+
+          return Card(
+            margin: const EdgeInsets.only(bottom: 6),
+            child: ListTile(
+              onTap: () => _openStudentReceiptSheet(s, stuEntries),
+              title: Text(
+                '${s.name} (${s.rollNo})',
+                style: const TextStyle(fontWeight: FontWeight.bold),
+              ),
+              subtitle: Text(
+                'Class: ${s.className} • P: $p | A: $a | L: $l • Tap for Receipt',
+              ),
+              trailing: Text(
+                '$pct%',
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 15,
+                  color: Color(0xFF0B532C),
+                ),
+              ),
+            ),
+          );
+        }),
+        const SizedBox(height: 10),
+        FilledButton.icon(
+          onPressed: () {
+            Clipboard.setData(ClipboardData(text: summaryText));
+            _showSnack('Monthly report copied to clipboard.');
+          },
+          icon: const Icon(Icons.copy),
+          label: const Text('Copy Monthly Report Summary'),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildCloudTab() {
+    return ListView(
+      padding: const EdgeInsets.all(14),
+      children: [
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Live Cloud & Principal Info',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                ),
+                const Divider(),
+                Text('Principal Name: ${widget.principalName}'),
+                Text('Principal Username: ${widget.principalUsername}'),
+                const SizedBox(height: 6),
+                const Text(
+                  'Proxy Endpoint: ${SupabaseConfig.restBaseUrl}',
+                  style: TextStyle(fontSize: 12, color: Colors.black54),
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: _loadAllCloudData,
+                    icon: const Icon(Icons.sync),
+                    label: const Text('Sync Now from Cloud'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Danger Zone',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.red,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.red.shade800,
+                      side: BorderSide(color: Colors.red.shade300),
+                    ),
+                    onPressed: _clearAllCloudData,
+                    icon: const Icon(Icons.delete_forever),
+                    label: const Text('Clear All School Cloud Records'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 }
-    
