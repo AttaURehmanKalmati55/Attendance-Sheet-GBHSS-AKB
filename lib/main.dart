@@ -30,6 +30,7 @@ class SupabaseConfig {
         'Prefer': 'resolution=merge-duplicates,return=representation',
       };
 }
+
 class SupabaseCloudService {
   static Future<http.Response> _sendRequest({
     required String method,
@@ -53,7 +54,7 @@ class SupabaseCloudService {
         return await http.delete(normalUri, headers: SupabaseConfig.headers);
       }
     } on SocketException {
-      // DNS lookup fail hone par Cloudflare IP + Host header fallback chalega
+      // DNS fail hone par Cloudflare IP + Host header fallback chalega
     }
 
     SocketException? lastSocketError;
@@ -97,8 +98,7 @@ class SupabaseCloudService {
           "Failed host lookup: '${SupabaseConfig.proxyHost}' via Cloudflare IPs",
         );
   }
-
-  static Future<List>> fetchRows(
+    static Future<List>> fetchRows(
     String table, {
     String? querySuffix,
   }) async {
@@ -168,6 +168,7 @@ class SupabaseCloudService {
     }
   }
 }
+
 String _formatDateOnly(DateTime dt) {
   final d = dt.day.toString().padLeft(2, '0');
   final m = dt.month.toString().padLeft(2, '0');
@@ -204,7 +205,7 @@ String _monthName(int month) {
   return names[(month - 1).clamp(0, 11)];
 }
 
-Widget buildSchoolLogo(double size = 72) {
+Widget buildSchoolLogo([double size = 72]) {
   return ClipOval(
     child: Image.asset(
       'assets/images/school_logo_logo.png',
@@ -223,7 +224,6 @@ Widget buildSchoolLogo(double size = 72) {
     ),
   );
 }
-
 enum AttendanceStatus { present, absent, leave }
 
 class SchoolClassInfo {
