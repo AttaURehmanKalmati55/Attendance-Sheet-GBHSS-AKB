@@ -30,7 +30,6 @@ class SupabaseConfig {
         'Prefer': 'resolution=merge-duplicates,return=representation',
       };
 }
-
 class SupabaseCloudService {
   static Future<http.Response> _sendRequest({
     required String method,
@@ -54,7 +53,7 @@ class SupabaseCloudService {
         return await http.delete(normalUri, headers: SupabaseConfig.headers);
       }
     } on SocketException {
-      // DNS lookup fail hone par Cloudflare IP + Host header se try karein
+      // DNS lookup fail hone par Cloudflare IP + Host header fallback chalega
     }
 
     SocketException? lastSocketError;
@@ -169,7 +168,6 @@ class SupabaseCloudService {
     }
   }
 }
-
 String _formatDateOnly(DateTime dt) {
   final d = dt.day.toString().padLeft(2, '0');
   final m = dt.month.toString().padLeft(2, '0');
@@ -486,8 +484,7 @@ class _PrincipalAuthGateState extends State<PrincipalAuthGate> {
       });
     }
   }
-
-  void _loginPrincipal() {
+    void _loginPrincipal() {
     final config = _principalConfig;
     if (config == null) {
       _loadPrincipalConfig();
@@ -741,7 +738,6 @@ class _PrincipalAuthGateState extends State<PrincipalAuthGate> {
     );
   }
 }
-
 class AttendanceDashboardScreen extends StatefulWidget {
   final String principalName;
   final String principalUsername;
@@ -855,8 +851,7 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
-
-  Future<void> _openAddClassDialog({SchoolClassInfo? editing}) async {
+    Future<void> _openAddClassDialog({SchoolClassInfo? editing}) async {
     final classCtrl = TextEditingController(text: editing?.className ?? '');
     final teacherCtrl = TextEditingController(text: editing?.teacherName ?? '');
 
@@ -920,7 +915,8 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
       _showSnack('Error saving class: $e');
     }
   }
-    Future<void> _deleteClass(SchoolClassInfo cls) async {
+
+  Future<void> _deleteClass(SchoolClassInfo cls) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -998,7 +994,7 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
                 ),
                 const SizedBox(height: 10),
                 DropdownButtonFormField<String>(
-                  Value: _classes.any((c) => c.className == chosenClass)
+                  value: _classes.any((c) => c.className == chosenClass)
                       ? chosenClass
                       : (_classes.isNotEmpty ? _classes.first.className : null),
                   decoration: const InputDecoration(
@@ -1072,8 +1068,7 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
       _showSnack('Error saving student: $e');
     }
   }
-
-  Future<void> _deleteStudent(StudentRecord stu) async {
+    Future<void> _deleteStudent(StudentRecord stu) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -1236,8 +1231,7 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
       MaterialPageRoute(builder: (_) => const PrincipalAuthGate()),
     );
   }
-
-  void _openStudentReceiptSheet(
+    void _openStudentReceiptSheet(
     StudentRecord student,
     List<AttendanceEntry> studentRecords,
   ) {
@@ -1415,7 +1409,8 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
       ),
     );
   }
-    Widget _receiptRow(String label, String value, {Color? valueColor}) {
+
+  Widget _receiptRow(String label, String value, {Color? valueColor}) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
       child: Row(
@@ -1559,8 +1554,7 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
           : null,
     );
   }
-
-  Widget _buildSyncErrorView() {
+    Widget _buildSyncErrorView() {
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(20),
@@ -1637,7 +1631,7 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: DropdownButtonFormField<String?>(
-                        Value: _selectedClassFilter,
+                        value: _selectedClassFilter,
                         isExpanded: true,
                         decoration: const InputDecoration(
                           labelText: 'Class',
@@ -1815,7 +1809,7 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
       decoration: BoxDecoration(
         color: color.withOpacity(0.12),
         borderRadius: BorderRadius.circular(20),
-        border: Border.all((color: color.withOpacity(0.45)
+        border: Border.all(color: color.withOpacity(0.45)),
       ),
       child: Text(
         text,
@@ -1991,7 +1985,7 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
                   children: [
                     Expanded(
                       child: DropdownButtonFormField<int>(
-                        Value: _reportMonth,
+                        value: _reportMonth,
                         decoration: const InputDecoration(
                           labelText: 'Month',
                           border: OutlineInputBorder(),
@@ -2011,7 +2005,7 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
                     const SizedBox(width: 10),
                     Expanded(
                       child: DropdownButtonFormField<int>(
-                        Value: _reportYear,
+                        value: _reportYear,
                         decoration: const InputDecoration(
                           labelText: 'Year',
                           border: OutlineInputBorder(),
@@ -2033,7 +2027,7 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
                 ),
                 const SizedBox(height: 10),
                 DropdownButtonFormField<String?>(
-                  Value: _reportClassFilter,
+                  value: _reportClassFilter,
                   decoration: const InputDecoration(
                     labelText: 'Class Filter',
                     border: OutlineInputBorder(),
