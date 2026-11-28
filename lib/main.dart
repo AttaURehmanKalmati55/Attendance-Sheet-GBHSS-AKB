@@ -10,9 +10,9 @@ void main() {
 
 class SupabaseConfig {
   static const String restBaseUrl =
-      'https://eqvgjdgbnlufcvknhjjb.supabase.co/rest/v1';
+      'https://gbhss-supabase-proxy.attaurehmankalmati.workers.dev';
   static const String publishableKey =
-      'sb_publishable_2KU4xr4wKkXTUjMCT07YpA_b6-RIsSF';
+      'sb_publishable_2K66xrAwkKTUj8CTOTYpA_k0-RIsSf';
 
   static Map<String, String> get headers => {
         'apikey': publishableKey,
