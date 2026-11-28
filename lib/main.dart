@@ -4,6 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
+typedef JsonRow = Map<String, dynamic>;
+typedef JsonRowList = List<JsonRow>;
+
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(const SchoolAttendanceApp());
@@ -54,7 +57,7 @@ class SupabaseCloudService {
         return await http.delete(normalUri, headers: SupabaseConfig.headers);
       }
     } on SocketException {
-      // Fallback to Cloudflare Anycast IPs with Host header injection
+      // Fallback to Cloudflare IPs with Host header
     }
 
     SocketException? lastSocketError;
@@ -99,7 +102,7 @@ class SupabaseCloudService {
         );
   }
 
-  static Future<List>> fetchRows(
+  static Future<JsonRowList> fetchRows(
     String table, {
     String? querySuffix,
   }) async {
@@ -111,23 +114,19 @@ class SupabaseCloudService {
     if (res.statusCode >= 200 && res.statusCode < 300) {
       final decoded = jsonDecode(res.body);
       if (decoded is List) {
-        final result = >[];
-        for (final item in decoded) {
-          if (item is Map) {
-            result.add(Map<String, dynamic>.from(item));
-          }
-        }
-        return result;
+        return decoded
+            .whereType()
+            .map((item) => JsonRow.from(item))
+            .toList();
       }
-      return [];
+      return <JsonRow>[];
     }
-    throw Exception('Supabase GET ($table) failed [${res.statusCode}]: ${res.body}');
+    throw Exception(
+      'Supabase GET ($table) failed [${res.statusCode}]: ${res.body}',
+    );
   }
 
-  static Future<void> upsertRow(
-    String table,
-    Map<String, dynamic> data,
-  ) async {
+  static Future<void> upsertRow(String table, JsonRow data) async {
     final res = await _sendRequest(
       method: 'POST',
       pathAndQuery: '/$table',
@@ -239,14 +238,13 @@ class SchoolClassInfo {
     required this.teacherName,
   });
 
-  Map<String, dynamic> toDbJson() => {
+  JsonRow toDbJson() => {
         'id': id,
         'class_name': className,
         'teacher_name': teacherName,
       };
 
-  factory SchoolClassInfo.fromDbJson(Map<String, dynamic> json) =>
-      SchoolClassInfo(
+  factory SchoolClassInfo.fromDbJson(JsonRow json) => SchoolClassInfo(
         id: json['id']?.toString() ?? '',
         className: json['class_name']?.toString() ?? '',
         teacherName: json['teacher_name']?.toString() ?? '',
@@ -270,7 +268,7 @@ class StudentRecord {
     required this.parentContact,
   });
 
-  Map<String, dynamic> toDbJson() => {
+  JsonRow toDbJson() => {
         'id': id,
         'name': name,
         'father_name': fatherName,
@@ -279,8 +277,7 @@ class StudentRecord {
         'parent_contact': parentContact,
       };
 
-  factory StudentRecord.fromDbJson(Map<String, dynamic> json) =>
-      StudentRecord(
+  factory StudentRecord.fromDbJson(JsonRow json) => StudentRecord(
         id: json['id']?.toString() ?? '',
         name: json['name']?.toString() ?? '',
         fatherName: json['father_name']?.toString() ?? '',
@@ -313,7 +310,7 @@ class AttendanceEntry {
     required this.updatedAt,
   });
 
-  Map<String, dynamic> toDbJson() => {
+  JsonRow toDbJson() => {
         'id': id,
         'student_id': studentId,
         'student_name': studentName,
@@ -325,7 +322,7 @@ class AttendanceEntry {
         'updated_at': updatedAt,
       };
 
-  factory AttendanceEntry.fromDbJson(Map<String, dynamic> json) {
+  factory AttendanceEntry.fromDbJson(JsonRow json) {
     final rawStatus = (json['status']?.toString() ?? 'present').toLowerCase();
     AttendanceStatus parsed = AttendanceStatus.present;
     if (rawStatus == 'absent') parsed = AttendanceStatus.absent;
@@ -373,7 +370,7 @@ class _PrincipalAuthGateState extends State<PrincipalAuthGate> {
   bool _isChecking = true;
   bool _hasPrincipal = false;
   String? _errorMessage;
-  Map<String, dynamic>? _principalConfig;
+  JsonRow? _principalConfig;
 
   final _nameController = TextEditingController();
   final _usernameController = TextEditingController();
@@ -461,7 +458,7 @@ class _PrincipalAuthGateState extends State<PrincipalAuthGate> {
     });
 
     try {
-      final payload = {
+      final payload = <String, dynamic>{
         'id': 'main_principal',
         'full_name': fullName,
         'username': username,
@@ -643,7 +640,7 @@ class _PrincipalAuthGateState extends State<PrincipalAuthGate> {
                         const SizedBox(height: 12),
                         TextField(
                           controller: _passwordController,
-                          obscureText: _obscureSetupPass,
+       obscureText: _obscureSetupPass,
                           decoration: InputDecoration(
                             labelText: 'Principal Password / PIN',
                             prefixIcon: const Icon(Icons.lock),
@@ -921,7 +918,6 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
       _showSnack('Error saving class: $e');
     }
   }
-
   Future<void> _deleteClass(SchoolClassInfo cls) async {
     final ok = await showDialog<bool>(
       context: context,
@@ -1094,7 +1090,7 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
       ),
     );
     if (ok != true) return;
-    
+
     try {
       await SupabaseCloudService.deleteByEq('students', 'id', stu.id);
       await _loadAllCloudData();
@@ -1417,6 +1413,7 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
       ),
     );
   }
+
   Widget _receiptRow(String label, String value, {Color? valueColor}) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
@@ -2062,8 +2059,9 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
         ...matchingStudents.map((s) {
           final stuEntries =
               monthEntries.where((e) => e.studentId == s.id).toList();
-          final p =
-              stuEntries.where((e) => e.status == AttendanceStatus.present).length;
+          final p = stuEntries
+              .where((e) => e.status == AttendanceStatus.present)
+              .length;
           final a =
               stuEntries.where((e) => e.status == AttendanceStatus.absent).length;
           final l =
@@ -2109,7 +2107,6 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
       ],
     );
   }
-
   Widget _buildCloudTab() {
     return ListView(
       padding: const EdgeInsets.all(14),
