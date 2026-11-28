@@ -31,73 +31,50 @@ class SupabaseConfig {
       };
 }
 
+class SupabaseConfig {
+  static const String restBaseUrl =
+      'https://gbhss-supabase-proxy.attaurehmankalmati.workers.dev';
+  static const String publishableKey =
+      'sb_publishable_2K66xrAwkKTUj8CTOTYpA_k0-RIsSf';
+
+  static Map<String, String> get headers => {
+        'apikey': publishableKey,
+        'Authorization': 'Bearer $publishableKey',
+        'Content-Type': 'application/json',
+        'Prefer': 'resolution=merge-duplicates,return=representation',
+      };
+}
 
 class SupabaseCloudService {
-  static Future<http.Response> _sendRequest({
+  static Future<http.Response> _request({
     required String method,
     required String pathAndQuery,
     String? body,
   }) async {
     final normalizedPath =
         pathAndQuery.startsWith('/') ? pathAndQuery : '/$pathAndQuery';
-    final normalUri = Uri.parse('${SupabaseConfig.restBaseUrl}$normalizedPath');
+    final uri = Uri.parse('${SupabaseConfig.restBaseUrl}$normalizedPath');
 
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 20);
     try {
-      if (method == 'GET') {
-        return await http.get(normalUri, headers: SupabaseConfig.headers);
-      } else if (method == 'POST') {
-        return await http.post(
-          normalUri,
-          headers: SupabaseConfig.headers,
-          body: body,
-        );
-      } else if (method == 'DELETE') {
-        return await http.delete(normalUri, headers: SupabaseConfig.headers);
+      final req = await client.openUrl(method, uri);
+      SupabaseConfig.headers.forEach((k, v) {
+        req.headers.set(k, v);
+      });
+      if (body != null && method != 'GET' && method != 'HEAD') {
+        req.write(body);
       }
-    } on SocketException {
-      // DNS fail hone par Cloudflare IP + Host header se try karein
+      final resp = await req.close();
+      final respBody = await resp.transform(utf8.decoder).join();
+      final respHeaders = <String, String>{};
+      resp.headers.forEach((name, values) {
+        respHeaders[name] = values.join(',');
+      });
+      return http.Response(respBody, resp.statusCode, headers: respHeaders);
+    } finally {
+      client.close(force: true);
     }
-
-    SocketException? lastSocketError;
-    for (final ip in SupabaseConfig.cloudflareIps) {
-      final client = HttpClient()
-        ..connectionTimeout = const Duration(seconds: 15);
-      try {
-        final ipUri = Uri.parse('https://$ip$normalizedPath');
-        final request = await client.openUrl(method, ipUri);
-
-        request.headers.set(HttpHeaders.hostHeader, SupabaseConfig.proxyHost);
-        SupabaseConfig.headers.forEach((key, value) {
-          request.headers.set(key, value);
-        });
-
-        if (body != null && method != 'GET') {
-          request.write(body);
-        }
-
-        final response = await request.close();
-        final respBody = await response.transform(utf8.decoder).join();
-        final respHeaders = <String, String>{};
-        response.headers.forEach((name, values) {
-          respHeaders[name] = values.join(',');
-        });
-
-        return http.Response(
-          respBody,
-          response.statusCode,
-          headers: respHeaders,
-        );
-      } on SocketException catch (e) {
-        lastSocketError = e;
-      } finally {
-        client.close(force: true);
-      }
-    }
-
-    throw lastSocketError ??
-        SocketException(
-          "Failed host lookup: '${SupabaseConfig.proxyHost}' via Cloudflare IPs",
-        );
   }
 
   static Future<List>> fetchRows(
@@ -105,7 +82,7 @@ class SupabaseCloudService {
     String? querySuffix,
   }) async {
     final suffix = querySuffix == null ? '' : '?$querySuffix';
-    final res = await _sendRequest(
+    final res = await _request(
       method: 'GET',
       pathAndQuery: '/$table$suffix',
     );
@@ -129,7 +106,7 @@ class SupabaseCloudService {
     String table,
     Map<String, dynamic> data,
   ) async {
-    final res = await _sendRequest(
+    final res = await _request(
       method: 'POST',
       pathAndQuery: '/$table',
       body: jsonEncode(data),
@@ -147,7 +124,7 @@ class SupabaseCloudService {
     String value,
   ) async {
     final encodedVal = Uri.encodeComponent(value);
-    final res = await _sendRequest(
+    final res = await _request(
       method: 'DELETE',
       pathAndQuery: '/$table?$column=eq.$encodedVal',
     );
@@ -159,7 +136,7 @@ class SupabaseCloudService {
   }
 
   static Future<void> deleteAllRows(String table) async {
-    final res = await _sendRequest(
+    final res = await _request(
       method: 'DELETE',
       pathAndQuery: '/$table?id=not.is.null',
     );
@@ -168,23 +145,6 @@ class SupabaseCloudService {
         'Supabase CLEAR ($table) failed [${res.statusCode}]: ${res.body}',
       );
     }
-  }
-}
-
-class SchoolAttendanceApp extends StatelessWidget {
-  const SchoolAttendanceApp({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'GBHSS Ahmed Khan Baloch - Live Attendance',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF0B532C)),
-        useMaterial3: true,
-      ),
-      home: const PrincipalAuthGate(),
-    );
   }
 }
 
