@@ -17,7 +17,7 @@ class SupabaseConfig {
       'gbhss-supabase-proxy.attaurehmankalmati.workers.dev';
   static const String restBaseUrl = 'https://$proxyHost';
   static const String publishableKey =
-      'sb_publishable_2K66xrAwkKTUj8CTOTYpA_k0-RIsSf';
+      'sb_publishable_wD9w17efg6pT5lGPhAv9MA_637L_AaP';
 
   static const List<String> cloudflareIps = [
     '104.21.112.1',
