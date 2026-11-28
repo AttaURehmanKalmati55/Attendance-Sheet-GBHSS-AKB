@@ -54,7 +54,7 @@ class SupabaseCloudService {
         return await http.delete(normalUri, headers: SupabaseConfig.headers);
       }
     } on SocketException {
-      // DNS fail hone par Cloudflare IP + Host header fallback chalega
+      // Fallback to Cloudflare Anycast IPs with Host header injection
     }
 
     SocketException? lastSocketError;
@@ -98,7 +98,8 @@ class SupabaseCloudService {
           "Failed host lookup: '${SupabaseConfig.proxyHost}' via Cloudflare IPs",
         );
   }
-    static Future<List>> fetchRows(
+
+  static Future<List>> fetchRows(
     String table, {
     String? querySuffix,
   }) async {
@@ -110,7 +111,7 @@ class SupabaseCloudService {
     if (res.statusCode >= 200 && res.statusCode < 300) {
       final decoded = jsonDecode(res.body);
       if (decoded is List) {
-        final List> result = [];
+        final result = >[];
         for (final item in decoded) {
           if (item is Map) {
             result.add(Map<String, dynamic>.from(item));
@@ -224,6 +225,7 @@ Widget buildSchoolLogo([double size = 72]) {
     ),
   );
 }
+
 enum AttendanceStatus { present, absent, leave }
 
 class SchoolClassInfo {
@@ -359,6 +361,7 @@ class SchoolAttendanceApp extends StatelessWidget {
     );
   }
 }
+
 class PrincipalAuthGate extends StatefulWidget {
   const PrincipalAuthGate({super.key});
 
@@ -484,7 +487,8 @@ class _PrincipalAuthGateState extends State<PrincipalAuthGate> {
       });
     }
   }
-    void _loginPrincipal() {
+
+  void _loginPrincipal() {
     final config = _principalConfig;
     if (config == null) {
       _loadPrincipalConfig();
@@ -738,6 +742,7 @@ class _PrincipalAuthGateState extends State<PrincipalAuthGate> {
     );
   }
 }
+
 class AttendanceDashboardScreen extends StatefulWidget {
   final String principalName;
   final String principalUsername;
@@ -851,7 +856,8 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
-    Future<void> _openAddClassDialog({SchoolClassInfo? editing}) async {
+
+  Future<void> _openAddClassDialog({SchoolClassInfo? editing}) async {
     final classCtrl = TextEditingController(text: editing?.className ?? '');
     final teacherCtrl = TextEditingController(text: editing?.teacherName ?? '');
 
@@ -1068,7 +1074,8 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
       _showSnack('Error saving student: $e');
     }
   }
-    Future<void> _deleteStudent(StudentRecord stu) async {
+
+  Future<void> _deleteStudent(StudentRecord stu) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -1087,7 +1094,7 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
       ),
     );
     if (ok != true) return;
-
+    
     try {
       await SupabaseCloudService.deleteByEq('students', 'id', stu.id);
       await _loadAllCloudData();
@@ -1231,7 +1238,8 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
       MaterialPageRoute(builder: (_) => const PrincipalAuthGate()),
     );
   }
-    void _openStudentReceiptSheet(
+
+  void _openStudentReceiptSheet(
     StudentRecord student,
     List<AttendanceEntry> studentRecords,
   ) {
@@ -1409,7 +1417,6 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
       ),
     );
   }
-
   Widget _receiptRow(String label, String value, {Color? valueColor}) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
@@ -1554,7 +1561,8 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
           : null,
     );
   }
-    Widget _buildSyncErrorView() {
+
+  Widget _buildSyncErrorView() {
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(20),
