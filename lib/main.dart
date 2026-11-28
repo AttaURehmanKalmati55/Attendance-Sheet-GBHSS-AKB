@@ -998,7 +998,7 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
                 ),
                 const SizedBox(height: 10),
                 DropdownButtonFormField<String>(
-                  initialValue: _classes.any((c) => c.className == chosenClass)
+                  Value: _classes.any((c) => c.className == chosenClass)
                       ? chosenClass
                       : (_classes.isNotEmpty ? _classes.first.className : null),
                   decoration: const InputDecoration(
@@ -1637,7 +1637,7 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: DropdownButtonFormField<String?>(
-                        initialValue: _selectedClassFilter,
+                        Value: _selectedClassFilter,
                         isExpanded: true,
                         decoration: const InputDecoration(
                           labelText: 'Class',
@@ -1813,9 +1813,9 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
+        color: color.withOpacity(0.12),
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: color.withValues(alpha: 0.45)),
+        border: Border.all((color: color.withOpacity(0.45)
       ),
       child: Text(
         text,
@@ -1991,7 +1991,7 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
                   children: [
                     Expanded(
                       child: DropdownButtonFormField<int>(
-                        initialValue: _reportMonth,
+                        Value: _reportMonth,
                         decoration: const InputDecoration(
                           labelText: 'Month',
                           border: OutlineInputBorder(),
@@ -2011,7 +2011,7 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
                     const SizedBox(width: 10),
                     Expanded(
                       child: DropdownButtonFormField<int>(
-                        initialValue: _reportYear,
+                        Value: _reportYear,
                         decoration: const InputDecoration(
                           labelText: 'Year',
                           border: OutlineInputBorder(),
@@ -2033,7 +2033,7 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
                 ),
                 const SizedBox(height: 10),
                 DropdownButtonFormField<String?>(
-                  initialValue: _reportClassFilter,
+                  Value: _reportClassFilter,
                   decoration: const InputDecoration(
                     labelText: 'Class Filter',
                     border: OutlineInputBorder(),
