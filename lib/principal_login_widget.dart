@@ -36,10 +36,12 @@ class _PrincipalLoginCardState extends State<PrincipalLoginCard> {
       setState(() => _status = 'Email aur password dono likhein.');
       return;
     }
+
     setState(() {
       _busy = true;
       _status = null;
     });
+
     try {
       final row = await _authService.signInPrincipal(
         email: email,
@@ -61,68 +63,71 @@ class _PrincipalLoginCardState extends State<PrincipalLoginCard> {
     String? err;
     bool sending = false;
 
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModal) => AlertDialog(
-          title: const Text('Forgot Password'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: emailCtrl,
-                keyboardType: TextInputType.emailAddress,
-                decoration: const InputDecoration(labelText: 'Principal Email'),
-              ),
-              if (err != null) ...[
-                const SizedBox(height: 8),
-                Text(err!, style: const TextStyle(color: Colors.red, fontSize: 12)),
+    try {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setModal) => AlertDialog(
+            title: const Text('Forgot Password'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: emailCtrl,
+                  keyboardType: TextInputType.emailAddress,
+                  decoration: const InputDecoration(labelText: 'Principal Email'),
+                ),
+                if (err != null) ...[
+                  const SizedBox(height: 8),
+                  Text(err!, style: const TextStyle(color: Colors.red, fontSize: 12)),
+                ],
               ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: sending ? null : () => Navigator.of(ctx).pop(),
+                child: const Text('Cancel'),
+              ),
+              ElevatedButton(
+                onPressed: sending
+                    ? null
+                    : () async {
+                        final email = emailCtrl.text.trim();
+                        if (!email.contains('@')) {
+                          setModal(() => err = 'Valid email likhein.');
+                          return;
+                        }
+                        setModal(() {
+                          sending = true;
+                          err = null;
+                        });
+                        try {
+                          await _authService.sendPasswordReset(email);
+                          if (ctx.mounted) Navigator.of(ctx).pop();
+                          if (mounted) {
+                            setState(() => _status = 'Reset link email par bhej diya gaya hai.');
+                          }
+                        } on AuthException catch (e) {
+                          setModal(() {
+                            sending = false;
+                            err = e.message;
+                          });
+                        } catch (e) {
+                          setModal(() {
+                            sending = false;
+                            err = 'Error: $e';
+                          });
+                        }
+                      },
+                child: Text(sending ? 'Sending...' : 'Send Link'),
+              ),
             ],
           ),
-          actions: [
-            TextButton(
-              onPressed: sending ? null : () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
-            ),
-            ElevatedButton(
-              onPressed: sending
-                  ? null
-                  : () async {
-                      final email = emailCtrl.text.trim();
-                      if (!email.contains('@')) {
-                        setModal(() => err = 'Valid email likhein.');
-                        return;
-                      }
-                      setModal(() {
-                        sending = true;
-                        err = null;
-                      });
-                      try {
-                        await _authService.sendPasswordReset(email);
-                        if (ctx.mounted) Navigator.pop(ctx);
-                        if (mounted) {
-                          setState(() => _status = 'Reset link email par bhej diya gaya hai.');
-                        }
-                      } on AuthException catch (e) {
-                        setModal(() {
-                          sending = false;
-                          err = e.message;
-                        });
-                      } catch (e) {
-                        setModal(() {
-                          sending = false;
-                          err = 'Error: $e';
-                        });
-                      }
-                    },
-              child: Text(sending ? 'Sending...' : 'Send Link'),
-            ),
-          ],
         ),
-      ),
-    );
-    emailCtrl.dispose();
+      );
+    } finally {
+      emailCtrl.dispose();
+    }
   }
 
   @override
@@ -195,4 +200,3 @@ class _PrincipalLoginCardState extends State<PrincipalLoginCard> {
     );
   }
 }
-
