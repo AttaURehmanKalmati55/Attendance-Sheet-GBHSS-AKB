@@ -1,16 +1,30 @@
-import 'dart:convert';
-import 'dart:io';
-import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
-import 'package:http/http.dart' as http;
+import 'dart:async';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'principal_auth_service.dart';
+import 'principal_login_widget.dart';
+
 
 typedef JsonRow = Map<String, dynamic>;
 typedef JsonRowList = List<JsonRow>;
 
-void main() {
+const String kSupabaseUrl = String.fromEnvironment(
+  'SUPABASE_URL',
+  defaultValue: 'https://roztifgkpqqinmzabvvc.supabase.co',
+);
+
+const String kSupabaseAnonKey = String.fromEnvironment(
+  'SUPABASE_ANON_KEY',
+  defaultValue: '',
+);
+
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await Supabase.initialize(
+    url: kSupabaseUrl,
+    anonKey: kSupabaseAnonKey,
+  );
   runApp(const SchoolAttendanceApp());
-}
+};
 
 class SupabaseConfig {
   static const String proxyHost =
@@ -342,12 +356,139 @@ class AttendanceEntry {
   }
 }
 
-class SchoolAttendanceApp extends StatelessWidget {
+class SchoolAttendanceApp extends StatefulWidget {
   const SchoolAttendanceApp({super.key});
+
+  @override
+  State<SchoolAttendanceApp> createState() => _SchoolAttendanceAppState();
+}
+
+class _SchoolAttendanceAppState extends State<SchoolAttendanceApp> {
+  final _navigatorKey = GlobalKey<NavigatorState>();
+  final _authService = PrincipalAuthService();
+  StreamSubscription<AuthState>? _authSub;
+  bool _recoveryDialogOpen = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _authSub = Supabase.instance.client.auth.onAuthStateChange.listen((data) {
+      if (data.event == AuthChangeEvent.passwordRecovery) {
+        _openResetPasswordDialog();
+      }
+    });
+  }
+
+  Future<void> _openResetPasswordDialog() async {
+    final navContext = _navigatorKey.currentContext;
+    if (_recoveryDialogOpen || navContext == null) return;
+
+    _recoveryDialogOpen = true;
+    final passCtrl = TextEditingController();
+    final confirmCtrl = TextEditingController();
+    String? errorText;
+    bool saving = false;
+
+    try {
+      await showDialog<void>(
+        context: navContext,
+        barrierDismissible: false,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setModalState) => AlertDialog(
+            title: const Text('Set New Password'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: passCtrl,
+                  obscureText: true,
+                  decoration: const InputDecoration(
+                    labelText: 'New Password',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: confirmCtrl,
+                  obscureText: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Confirm Password',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                if (errorText != null) ...[
+                  const SizedBox(height: 8),
+                  Text(errorText!, style: const TextStyle(color: Colors.red, fontSize: 12)),
+                ],
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: saving ? null : () => Navigator.of(ctx).pop(),
+                child: const Text('Cancel'),
+              ),
+              ElevatedButton(
+                onPressed: saving
+                    ? null
+                    : () async {
+                        final p1 = passCtrl.text;
+                        final p2 = confirmCtrl.text;
+                        if (p1.length < 8) {
+                          setModalState(() => errorText = 'Kam az kam 8 characters likhein.');
+                          return;
+                        }
+                        if (p1 != p2) {
+                          setModalState(() => errorText = 'Dono passwords match nahi kar rahe.');
+                          return;
+                        }
+                        setModalState(() {
+                          saving = true;
+                          errorText = null;
+                        });
+                        try {
+                          await _authService.updatePasswordAfterRecovery(p1);
+                          if (ctx.mounted) Navigator.of(ctx).pop();
+                          final msgCtx = _navigatorKey.currentContext;
+                          if (msgCtx != null) {
+                            ScaffoldMessenger.of(msgCtx).showSnackBar(
+                              const SnackBar(content: Text('Password update ho gaya. Ab login karein.')),
+                            );
+                          }
+                        } on AuthException catch (e) {
+                          setModalState(() {
+                            saving = false;
+                            errorText = e.message;
+                          });
+                        } catch (e) {
+                          setModalState(() {
+                            saving = false;
+                            errorText = 'Update failed: $e';
+                          });
+                        }
+                      },
+                child: Text(saving ? 'Saving...' : 'Update Password'),
+              ),
+            ],
+          ),
+        ),
+      );
+    } finally {
+      passCtrl.dispose();
+      confirmCtrl.dispose();
+      _recoveryDialogOpen = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    _authSub?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      navigatorKey: _navigatorKey,
       title: 'GBHSS Ahmed Khan Baloch - Live Attendance',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
@@ -358,6 +499,7 @@ class SchoolAttendanceApp extends StatelessWidget {
     );
   }
 }
+
 
 class PrincipalAuthGate extends StatefulWidget {
   const PrincipalAuthGate({super.key});
@@ -1229,11 +1371,13 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
     }
   }
 
-  void _logoutPrincipal() {
-    Navigator.of(context).pushReplacement(
-      MaterialPageRoute(builder: (_) => const PrincipalAuthGate()),
-    );
-  }
+  Future<void> _logoutPrincipal() async {
+  await PrincipalAuthService().signOut();
+  if (!mounted) return;
+  Navigator.of(context).pushReplacement(
+    MaterialPageRoute(builder: (_) => const PrincipalAuthGate()),
+  );
+}
 
   void _openStudentReceiptSheet(
     StudentRecord student,
@@ -2129,6 +2273,11 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
                   'Proxy Endpoint: ${SupabaseConfig.restBaseUrl}',
                   style: TextStyle(fontSize: 12, color: Colors.black54),
                 ),
+                Text(
+  'Auth Email: ${Supabase.instance.client.auth.currentUser?.email ?? 'Not signed in'}',
+  style: const TextStyle(fontSize: 12, color: Colors.black54),
+),
+                
                 const SizedBox(height: 12),
                 SizedBox(
                   width: double.infinity,
