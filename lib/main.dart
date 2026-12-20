@@ -1,8 +1,14 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
+
 import 'principal_auth_service.dart';
 import 'principal_login_widget.dart';
-
 
 typedef JsonRow = Map<String, dynamic>;
 typedef JsonRowList = List<JsonRow>;
@@ -24,14 +30,25 @@ Future<void> main() async {
     anonKey: kSupabaseAnonKey,
   );
   runApp(const SchoolAttendanceApp());
-};
+}
+
+class AppColors {
+  static const Color primary = Color(0xFF0B532C);
+  static const Color primaryLight = Color(0xFF2E6B3E);
+  static const Color background = Color(0xFFF3F8F5);
+  static const Color cardSurface = Color(0xFFF6FBF8);
+  static const Color accentAmber = Color(0xFFFFCA28);
+  static const Color present = Color(0xFF2E7D32);
+  static const Color absent = Color(0xFFC62828);
+  static const Color leave = Color(0xFFEF6C00);
+}
 
 class SupabaseConfig {
   static const String proxyHost =
       'gbhss-supabase-proxy.attaurehmankalmati.workers.dev';
   static const String restBaseUrl = 'https://$proxyHost';
   static const String publishableKey =
-      'sb_publishable_wD9w17efg6pT5lGPhAv9MA_637L_AaP';
+      'sb_publishable_wD9w17efg6pT5lGPHAv9MA_637L_AaP';
 
   static const List<String> cloudflareIps = [
     '104.21.112.1',
@@ -81,7 +98,6 @@ class SupabaseCloudService {
       try {
         final ipUri = Uri.parse('https://$ip$normalizedPath');
         final request = await client.openUrl(method, ipUri);
-
         request.headers.set(HttpHeaders.hostHeader, SupabaseConfig.proxyHost);
         SupabaseConfig.headers.forEach((key, value) {
           request.headers.set(key, value);
@@ -111,8 +127,8 @@ class SupabaseCloudService {
     }
 
     throw lastSocketError ??
-        SocketException(
-          "Failed host lookup: '${SupabaseConfig.proxyHost}' via Cloudflare IPs",
+        const SocketException(
+          'Failed host lookup: "${SupabaseConfig.proxyHost}" via Cloudflare IPs',
         );
   }
 
@@ -228,10 +244,10 @@ Widget buildSchoolLogo([double size = 72]) {
       fit: BoxFit.cover,
       errorBuilder: (_, __, ___) => CircleAvatar(
         radius: size / 2,
-        backgroundColor: const Color(0xFF0B532C),
+        backgroundColor: AppColors.primary,
         child: Icon(
           Icons.school,
-          color: Colors.amber.shade400,
+          color: AppColors.accentAmber,
           size: size * 0.52,
         ),
       ),
@@ -418,7 +434,10 @@ class _SchoolAttendanceAppState extends State<SchoolAttendanceApp> {
                 ),
                 if (errorText != null) ...[
                   const SizedBox(height: 8),
-                  Text(errorText!, style: const TextStyle(color: Colors.red, fontSize: 12)),
+                  Text(
+                    errorText!,
+                    style: const TextStyle(color: Colors.red, fontSize: 12),
+                  ),
                 ],
               ],
             ),
@@ -428,17 +447,23 @@ class _SchoolAttendanceAppState extends State<SchoolAttendanceApp> {
                 child: const Text('Cancel'),
               ),
               ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.primary,
+                  foregroundColor: Colors.white,
+                ),
                 onPressed: saving
                     ? null
                     : () async {
                         final p1 = passCtrl.text;
                         final p2 = confirmCtrl.text;
                         if (p1.length < 8) {
-                          setModalState(() => errorText = 'Kam az kam 8 characters likhein.');
+                          setModalState(() =>
+                              errorText = 'Kam az kam 8 characters likhein.');
                           return;
                         }
                         if (p1 != p2) {
-                          setModalState(() => errorText = 'Dono passwords match nahi kar rahe.');
+                          setModalState(() => errorText =
+                              'Dono passwords match nahi kar rahe.');
                           return;
                         }
                         setModalState(() {
@@ -451,7 +476,11 @@ class _SchoolAttendanceAppState extends State<SchoolAttendanceApp> {
                           final msgCtx = _navigatorKey.currentContext;
                           if (msgCtx != null) {
                             ScaffoldMessenger.of(msgCtx).showSnackBar(
-                              const SnackBar(content: Text('Password update ho gaya. Ab login karein.')),
+                              const SnackBar(
+                                content: Text(
+                                  'Password update ho gaya. Ab login karein.',
+                                ),
+                              ),
                             );
                           }
                         } on AuthException catch (e) {
@@ -492,14 +521,14 @@ class _SchoolAttendanceAppState extends State<SchoolAttendanceApp> {
       title: 'GBHSS Ahmed Khan Baloch - Live Attendance',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF0B532C)),
+        colorScheme: ColorScheme.fromSeed(seedColor: AppColors.primary),
+        scaffoldBackgroundColor: AppColors.background,
         useMaterial3: true,
       ),
       home: const PrincipalAuthGate(),
     );
   }
 }
-
 
 class PrincipalAuthGate extends StatefulWidget {
   const PrincipalAuthGate({super.key});
@@ -509,370 +538,36 @@ class PrincipalAuthGate extends StatefulWidget {
 }
 
 class _PrincipalAuthGateState extends State<PrincipalAuthGate> {
-  bool _isChecking = true;
-  bool _hasPrincipal = false;
-  String? _errorMessage;
-  JsonRow? _principalConfig;
-
-  final _nameController = TextEditingController();
-  final _usernameController = TextEditingController();
-  final _passwordController = TextEditingController();
-  final _confirmPasswordController = TextEditingController();
-  final _loginUserController = TextEditingController();
-  final _loginPassController = TextEditingController();
-  bool _obscureSetupPass = true;
-  bool _obscureLoginPass = true;
-  bool _isSubmitting = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _loadPrincipalConfig();
-  }
-
-  @override
-  void dispose() {
-    _nameController.dispose();
-    _usernameController.dispose();
-    _passwordController.dispose();
-    _confirmPasswordController.dispose();
-    _loginUserController.dispose();
-    _loginPassController.dispose();
-    super.dispose();
-  }
-
-  Future<void> _loadPrincipalConfig() async {
-    setState(() {
-      _isChecking = true;
-      _errorMessage = null;
-    });
-    try {
-      final rows = await SupabaseCloudService.fetchRows(
-        'principal_config',
-        querySuffix: 'id=eq.main_principal&limit=1',
-      );
-      if (!mounted) return;
-      if (rows.isNotEmpty) {
-        setState(() {
-          _principalConfig = rows.first;
-          _hasPrincipal = true;
-          _isChecking = false;
-        });
-      } else {
-        setState(() {
-          _principalConfig = null;
-          _hasPrincipal = false;
-          _isChecking = false;
-        });
-      }
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _errorMessage =
-            'Cloud connection error. Check internet & Supabase tables: $e';
-        _isChecking = false;
-      });
-    }
-  }
-
-  Future<void> _createPrincipalAccount() async {
-    final fullName = _nameController.text.trim();
-    final username = _usernameController.text.trim();
-    final pass = _passwordController.text;
-    final confirm = _confirmPasswordController.text;
-
-    if (fullName.isEmpty || username.isEmpty || pass.isEmpty) {
-      _showSnack('Please fill Principal Full Name, Username/ID, and Password.');
-      return;
-    }
-    if (pass.length < 4) {
-      _showSnack('Password / PIN must be at least 4 characters.');
-      return;
-    }
-    if (pass != confirm) {
-      _showSnack('Password and Confirm Password do not match.');
-      return;
-    }
-
-    setState(() {
-      _isSubmitting = true;
-      _errorMessage = null;
-    });
-
-    try {
-      final payload = <String, dynamic>{
-        'id': 'main_principal',
-        'full_name': fullName,
-        'username': username,
-        'password': pass,
-        'updated_at': _formatDateTime(DateTime.now()),
-      };
-      await SupabaseCloudService.upsertRow('principal_config', payload);
-      if (!mounted) return;
-      setState(() {
-        _principalConfig = payload;
-        _hasPrincipal = true;
-        _isSubmitting = false;
-      });
-      _openDashboard(
-        principalName: fullName,
-        principalUsername: username,
-      );
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _isSubmitting = false;
-        _errorMessage = 'Failed to save Principal account on cloud: $e';
-      });
-    }
-  }
-
-  void _loginPrincipal() {
-    final config = _principalConfig;
-    if (config == null) {
-      _loadPrincipalConfig();
-      return;
-    }
-    final inputUser = _loginUserController.text.trim().toLowerCase();
-    final inputPass = _loginPassController.text;
-    final savedUser =
-        (config['username']?.toString() ?? '').trim().toLowerCase();
-    final savedPass = config['password']?.toString() ?? '';
-    final savedName = config['full_name']?.toString() ?? 'Principal';
-
-    if (inputUser.isEmpty || inputPass.isEmpty) {
-      _showSnack('Enter Principal Username/ID and Password/PIN.');
-      return;
-    }
-    if (inputUser == savedUser && inputPass == savedPass) {
-      _openDashboard(
-        principalName: savedName,
-        principalUsername: config['username']?.toString() ?? inputUser,
-      );
-    } else {
-      _showSnack('Invalid Principal credentials.');
-    }
-  }
-
-  void _openDashboard({
-    required String principalName,
-    required String principalUsername,
-  }) {
-    Navigator.of(context).pushReplacement(
-      MaterialPageRoute(
-        builder: (_) => AttendanceDashboardScreen(
-          principalName: principalName,
-          principalUsername: principalUsername,
-        ),
-      ),
-    );
-  }
-
-  void _showSnack(String msg) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
-  }
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF3F8F5),
+      backgroundColor: AppColors.background,
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
             padding: const EdgeInsets.all(20),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 440),
-              child: Card(
-                elevation: 3,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(18),
-                  side: BorderSide(color: Colors.green.shade800, width: 1.4),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.all(22),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      buildSchoolLogo(76),
-                      const SizedBox(height: 12),
-                      const Text(
-                        'GBHSS Ahmed Khan Baloch',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.bold,
-                          color: Color(0xFF0B532C),
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      const Text(
-                        'District Thatta • Sindh (Live Cloud)',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(fontSize: 13, color: Colors.black54),
-                      ),
-                      const SizedBox(height: 18),
-                      if (_isChecking)
-                        const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 28),
-                          child: Column(
-                            children: [
-                              CircularProgressIndicator(),
-                              SizedBox(height: 12),
-                              Text('Connecting to Supabase Cloud...'),
-                            ],
-                          ),
-                        )
-                      else if (_errorMessage != null) ...[
-                        Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: Colors.red.shade50,
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: Colors.red.shade200),
-                          ),
-                          child: Text(
-                            _errorMessage!,
-                            style: TextStyle(
-                              color: Colors.red.shade900,
-                              fontSize: 12.5,
-                            ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  buildSchoolLogo(76),
+                  const SizedBox(height: 14),
+                  PrincipalLoginCard(
+                    onSuccess: (username, configRow) {
+                      final fullName =
+                          (configRow['full_name'] ?? 'Principal').toString();
+                      Navigator.of(context).pushReplacement(
+                        MaterialPageRoute(
+                          builder: (_) => AttendanceDashboardScreen(
+                            principalName: fullName,
+                            principalUsername: username,
                           ),
                         ),
-                        const SizedBox(height: 14),
-                        SizedBox(
-                          width: double.infinity,
-                          child: FilledButton.icon(
-                            onPressed: _loadPrincipalConfig,
-                            icon: const Icon(Icons.refresh),
-                            label: const Text('Retry Cloud Connection'),
-                          ),
-                        ),
-                      ] else if (!_hasPrincipal) ...[
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: Colors.amber.shade50,
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: Colors.amber.shade400),
-                          ),
-                          child: const Text(
-                            'Principal Initial Setup: Create Principal login credentials on Supabase. Teachers cannot log in directly.',
-                            style: TextStyle(fontSize: 12.5),
-                          ),
-                        ),
-                        const SizedBox(height: 14),
-                        TextField(
-                          controller: _nameController,
-                          decoration: const InputDecoration(
-                            labelText: 'Principal Full Name',
-                            prefixIcon: Icon(Icons.person),
-                            border: OutlineInputBorder(),
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        TextField(
-                          controller: _usernameController,
-                          decoration: const InputDecoration(
-                            labelText: 'Principal Username / ID',
-                            prefixIcon: Icon(Icons.badge),
-                            border: OutlineInputBorder(),
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        TextField(
-                          controller: _passwordController,
-       obscureText: _obscureSetupPass,
-                          decoration: InputDecoration(
-                            labelText: 'Principal Password / PIN',
-                            prefixIcon: const Icon(Icons.lock),
-                            border: const OutlineInputBorder(),
-                            suffixIcon: IconButton(
-                              icon: Icon(
-                                _obscureSetupPass
-                                    ? Icons.visibility
-                                    : Icons.visibility_off,
-                              ),
-                              onPressed: () => setState(
-                                () => _obscureSetupPass = !_obscureSetupPass,
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        TextField(
-                          controller: _confirmPasswordController,
-                          obscureText: _obscureSetupPass,
-                          decoration: const InputDecoration(
-                            labelText: 'Confirm Password / PIN',
-                            prefixIcon: Icon(Icons.lock_outline),
-                            border: OutlineInputBorder(),
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        SizedBox(
-                          width: double.infinity,
-                          height: 46,
-                          child: FilledButton.icon(
-                            onPressed:
-                                _isSubmitting ? null : _createPrincipalAccount,
-                            icon: _isSubmitting
-                                ? const SizedBox(
-                                    width: 18,
-                                    height: 18,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                      color: Colors.white,
-                                    ),
-                                  )
-                                : const Icon(Icons.cloud_done),
-                            label: const Text('Save Principal Account & Unlock'),
-                          ),
-                        ),
-                      ] else ...[
-                        TextField(
-                          controller: _loginUserController,
-                          decoration: const InputDecoration(
-                            labelText: 'Principal Username / ID',
-                            prefixIcon: Icon(Icons.badge),
-                            border: OutlineInputBorder(),
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        TextField(
-                          controller: _loginPassController,
-                          obscureText: _obscureLoginPass,
-                          onSubmitted: (_) => _loginPrincipal(),
-                          decoration: InputDecoration(
-                            labelText: 'Principal Password / PIN',
-                            prefixIcon: const Icon(Icons.lock),
-                            border: const OutlineInputBorder(),
-                            suffixIcon: IconButton(
-                              icon: Icon(
-                                _obscureLoginPass
-                                    ? Icons.visibility
-                                    : Icons.visibility_off,
-                              ),
-                              onPressed: () => setState(
-                                () => _obscureLoginPass = !_obscureLoginPass,
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        SizedBox(
-                          width: double.infinity,
-                          height: 46,
-                          child: FilledButton.icon(
-                            onPressed: _loginPrincipal,
-                            icon: const Icon(Icons.login),
-                            label: const Text('Login as Principal'),
-                          ),
-                        ),
-                      ],
-                    ],
+                      );
+                    },
                   ),
-                ),
+                ],
               ),
             ),
           ),
@@ -973,11 +668,7 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
           ..addAll(loadedRecords);
 
         if (_selectedClassFilter != null &&
-            !_classes.any((c) => c.className == _selectedClassFilter)) {
-          _selectedClassFilter = null;
-        }
-        if (_reportClassFilter != null &&
-            !_classes.any((c) => c.className == _reportClassFilter)) {
+           !_classes.any((c) => c.className == _reportClassFilter)) {
           _reportClassFilter = null;
         }
         _isLoadingData = false;
@@ -1060,6 +751,7 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
       _showSnack('Error saving class: $e');
     }
   }
+
   Future<void> _deleteClass(SchoolClassInfo cls) async {
     final ok = await showDialog<bool>(
       context: context,
@@ -1265,7 +957,10 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
     });
 
     try {
-      await SupabaseCloudService.upsertRow('attendance_records', entry.toDbJson());
+      await SupabaseCloudService.upsertRow(
+        'attendance_records',
+        entry.toDbJson(),
+      );
     } catch (e) {
       _showSnack('Cloud sync error while marking attendance: $e');
       await _loadAllCloudData();
@@ -1372,12 +1067,12 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
   }
 
   Future<void> _logoutPrincipal() async {
-  await PrincipalAuthService().signOut();
-  if (!mounted) return;
-  Navigator.of(context).pushReplacement(
-    MaterialPageRoute(builder: (_) => const PrincipalAuthGate()),
-  );
-}
+    await PrincipalAuthService().signOut();
+    if (!mounted) return;
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(builder: (_) => const PrincipalAuthGate()),
+    );
+  }
 
   void _openStudentReceiptSheet(
     StudentRecord student,
@@ -1397,7 +1092,7 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
     final receiptSummaryText = [
       'GBHSS Ahmed Khan Baloch (District Thatta, Sindh)',
       'Official Attendance Receipt / Slip',
-      '----------------------------------------',
+      '-----------------------------------------',
       'Period: ${_monthName(_reportMonth)} $_reportYear',
       'Student Name: ${student.name}',
       'Father Name: ${student.fatherName.isEmpty ? '-' : student.fatherName}',
@@ -1434,10 +1129,10 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
               ),
             ),
             Card(
-              color: const Color(0xFFF6FBF8),
+              color: AppColors.cardSurface,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(12),
-                side: const BorderSide(color: Color(0xFF0B532C), width: 1.2),
+                side: const BorderSide(color: AppColors.primary, width: 1.2),
               ),
               child: Padding(
                 padding: const EdgeInsets.all(14),
@@ -1457,7 +1152,7 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
                                 style: TextStyle(
                                   fontWeight: FontWeight.bold,
                                   fontSize: 16,
-                                  color: Color(0xFF0B532C),
+                                  color: AppColors.primary,
                                 ),
                               ),
                               Text(
@@ -1485,7 +1180,7 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
                     _receiptRow(
                       'Summary:',
                       'P: $p  |  A: $a  |  L: $l  ($pct%)',
-                      valueColor: const Color(0xFF0B532C),
+                      valueColor: AppColors.primary,
                     ),
                   ],
                 ),
@@ -1496,7 +1191,7 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
               width: double.infinity,
               child: FilledButton.icon(
                 style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFF0B532C),
+                  backgroundColor: AppColors.primary,
                 ),
                 onPressed: () async {
                   await Clipboard.setData(
@@ -1532,9 +1227,9 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
             else
               ...studentRecords.map((rec) {
                 final (label, color) = switch (rec.status) {
-                  AttendanceStatus.present => ('Present', Colors.green),
-                  AttendanceStatus.absent => ('Absent', Colors.red),
-                  AttendanceStatus.leave => ('Leave', Colors.orange),
+                  AttendanceStatus.present => ('Present', AppColors.present),
+                  AttendanceStatus.absent => ('Absent', AppColors.absent),
+                  AttendanceStatus.leave => ('Leave', AppColors.leave),
                 };
                 return Card(
                   margin: const EdgeInsets.only(bottom: 6),
@@ -1557,7 +1252,6 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
       ),
     );
   }
-
   Widget _receiptRow(String label, String value, {Color? valueColor}) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
@@ -1596,9 +1290,9 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
     ];
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF3F8F5),
+      backgroundColor: AppColors.background,
       appBar: AppBar(
-        backgroundColor: const Color(0xFF0B532C),
+        backgroundColor: AppColors.primary,
         foregroundColor: Colors.white,
         title: Row(
           children: [
@@ -1619,7 +1313,7 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
                     'Principal: ${widget.principalName}',
                     style: const TextStyle(
                       fontSize: 11.5,
-                      color: Colors.amberAccent,
+                      color: AppColors.accentAmber,
                     ),
                   ),
                 ],
@@ -1825,9 +1519,9 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
                   runSpacing: 6,
                   children: [
                     _statChip('Total: ${students.length}', Colors.blueGrey),
-                    _statChip('Present: $presentCount', Colors.green),
-                    _statChip('Absent: $absentCount', Colors.red),
-                    _statChip('Leave: $leaveCount', Colors.orange),
+                    _statChip('Present: $presentCount', AppColors.present),
+                    _statChip('Absent: $absentCount', AppColors.absent),
+                    _statChip('Leave: $leaveCount', AppColors.leave),
                   ],
                 ),
                 if (students.isNotEmpty) ...[
@@ -1869,7 +1563,7 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
                             Row(
                               children: [
                                 CircleAvatar(
-                                  backgroundColor: const Color(0xFF0B532C),
+                                  backgroundColor: AppColors.primary,
                                   foregroundColor: Colors.white,
                                   child: Text(
                                     s.rollNo.isNotEmpty ? s.rollNo : '#',
@@ -1907,8 +1601,9 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
                                 Expanded(
                                   child: _statusButton(
                                     label: 'Present',
-                                    selected: status == AttendanceStatus.present,
-                                    activeColor: Colors.green.shade700,
+                                    selected:
+                                        status == AttendanceStatus.present,
+                                    activeColor: AppColors.present,
                                     onTap: () => _markAttendance(
                                       s,
                                       AttendanceStatus.present,
@@ -1920,7 +1615,7 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
                                   child: _statusButton(
                                     label: 'Absent',
                                     selected: status == AttendanceStatus.absent,
-                                    activeColor: Colors.red.shade700,
+                                    activeColor: AppColors.absent,
                                     onTap: () => _markAttendance(
                                       s,
                                       AttendanceStatus.absent,
@@ -1932,7 +1627,7 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
                                   child: _statusButton(
                                     label: 'Leave',
                                     selected: status == AttendanceStatus.leave,
-                                    activeColor: Colors.orange.shade800,
+                                    activeColor: AppColors.leave,
                                     onTap: () => _markAttendance(
                                       s,
                                       AttendanceStatus.leave,
@@ -1951,7 +1646,6 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
       ],
     );
   }
-
   Widget _statChip(String text, Color color) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
@@ -2025,7 +1719,7 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
             (c) => Card(
               margin: const EdgeInsets.only(bottom: 6),
               child: ListTile(
-                leading: const Icon(Icons.class_, color: Color(0xFF0B532C)),
+                leading: const Icon(Icons.class_, color: AppColors.primary),
                 title: Text(
                   c.className,
                   style: const TextStyle(fontWeight: FontWeight.bold),
@@ -2075,6 +1769,8 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
               margin: const EdgeInsets.only(bottom: 6),
               child: ListTile(
                 leading: CircleAvatar(
+                  backgroundColor: AppColors.primary,
+                  foregroundColor: Colors.white,
                   child: Text(s.rollNo.isNotEmpty ? s.rollNo : 'S'),
                 ),
                 title: Text(
@@ -2118,9 +1814,11 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
       return m == _reportMonth && y == _reportYear;
     }).toList();
 
-    String summaryText =
-        '${_monthName(_reportMonth)} $_reportYear (${_reportClassFilter ?? 'All Classes'})\n';
-    summaryText += '----------------------------------------\n';
+    final buffer = StringBuffer()
+      ..writeln(
+        '${_monthName(_reportMonth)} $_reportYear (${_reportClassFilter ?? 'All Classes'})',
+      )
+      ..writeln('-----------------------------------------');
 
     return ListView(
       padding: const EdgeInsets.all(12),
@@ -2206,23 +1904,26 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
           final p = stuEntries
               .where((e) => e.status == AttendanceStatus.present)
               .length;
-          final a =
-              stuEntries.where((e) => e.status == AttendanceStatus.absent).length;
-          final l =
-              stuEntries.where((e) => e.status == AttendanceStatus.leave).length;
+          final a = stuEntries
+              .where((e) => e.status == AttendanceStatus.absent)
+              .length;
+          final l = stuEntries
+              .where((e) => e.status == AttendanceStatus.leave)
+              .length;
           final total = p + a + l;
           final pct =
               total == 0 ? '0.0' : ((p / total) * 100).toStringAsFixed(1);
 
-          summaryText +=
-              '${s.rollNo} | ${s.name} (${s.className}) -> P:$p A:$a L:$l ($pct%)\n';
+          buffer.writeln(
+            '${s.rollNo} - ${s.name} (${s.className}): P:$p A:$a L:$l ($pct%)',
+          );
 
           return Card(
             margin: const EdgeInsets.only(bottom: 6),
             child: ListTile(
               onTap: () => _openStudentReceiptSheet(s, stuEntries),
               title: Text(
-                '${s.name} (${s.rollNo})',
+                s.name,
                 style: const TextStyle(fontWeight: FontWeight.bold),
               ),
               subtitle: Text(
@@ -2233,7 +1934,7 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
                 style: const TextStyle(
                   fontWeight: FontWeight.bold,
                   fontSize: 15,
-                  color: Color(0xFF0B532C),
+                  color: AppColors.primary,
                 ),
               ),
             ),
@@ -2241,8 +1942,9 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
         }),
         const SizedBox(height: 10),
         FilledButton.icon(
+          style: FilledButton.styleFrom(backgroundColor: AppColors.primary),
           onPressed: () {
-            Clipboard.setData(ClipboardData(text: summaryText));
+            Clipboard.setData(ClipboardData(text: buffer.toString()));
             _showSnack('Monthly report copied to clipboard.');
           },
           icon: const Icon(Icons.copy),
@@ -2251,6 +1953,7 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
       ],
     );
   }
+
   Widget _buildCloudTab() {
     return ListView(
       padding: const EdgeInsets.all(14),
@@ -2274,14 +1977,16 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
                   style: TextStyle(fontSize: 12, color: Colors.black54),
                 ),
                 Text(
-  'Auth Email: ${Supabase.instance.client.auth.currentUser?.email ?? 'Not signed in'}',
-  style: const TextStyle(fontSize: 12, color: Colors.black54),
-),
-                
+                  'Auth Email: ${Supabase.instance.client.auth.currentUser?.email ?? 'Not signed in'}',
+                  style: const TextStyle(fontSize: 12, color: Colors.black54),
+                ),
                 const SizedBox(height: 12),
                 SizedBox(
                   width: double.infinity,
                   child: FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppColors.primary,
+                    ),
                     onPressed: _loadAllCloudData,
                     icon: const Icon(Icons.sync),
                     label: const Text('Sync Now from Cloud'),
@@ -2326,4 +2031,4 @@ class _AttendanceDashboardScreenState extends State<AttendanceDashboardScreen> {
       ],
     );
   }
-}
+  
